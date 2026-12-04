@@ -25,7 +25,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format. actions/checkout before
+      # v6 always initialises a SHA-1 repository, which then fails with
+      # "couldn't find remote ref <sha>", so every job must stay on v6+.
+      - uses: actions/checkout@v6
 
       - name: Resolve version
         id: version
@@ -59,7 +62,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v5
         with:
@@ -119,7 +122,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux build dependencies
         run: |
@@ -193,7 +196,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v5
         with:
