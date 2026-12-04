@@ -61,6 +61,13 @@ interface PersistedSettings {
   repeatInterval: string;
   dtr: boolean;
   rts: boolean;
+  autoReconnect: boolean;
+}
+
+interface ReconnectTarget {
+  protocol: Protocol;
+  serial?: SerialConfig;
+  network?: NetworkConfig;
 }
 
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
@@ -72,10 +79,17 @@ const TOAST_MS = 3200;
 const SETTINGS_KEY = "serialkit.settings.v1";
 const SEND_HISTORY_KEY = "serialkit.sendHistory.v1";
 const MAX_SEND_HISTORY = 30;
+const AUTO_RECONNECT_MAX_ATTEMPTS = 8;
+const AUTO_RECONNECT_BASE_DELAY_MS = 1000;
+const AUTO_RECONNECT_MAX_DELAY_MS = 10000;
 
 const state = {
   connected: false,
   connecting: false,
+  reconnecting: false,
+  autoReconnect: false,
+  reconnectAttempt: 0,
+  reconnectNextAt: 0,
   manual: false,
   preferredPort: "",
   ports: [] as PortInfo[],
@@ -120,6 +134,10 @@ let settingsTimer: number | null = null;
 let sendHistory: string[] = loadSendHistory();
 let sendHistoryIndex = -1;
 let sendHistoryDraft = "";
+let reconnectTimer: number | null = null;
+let reconnectToken = 0;
+let reconnectTarget: ReconnectTarget | null = null;
+let manualClosePending = false;
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -168,6 +186,7 @@ const ui = {
   riChip: byId<HTMLSpanElement>("riChip"),
   connectBtn: byId<HTMLButtonElement>("connectBtn"),
   connectHint: byId<HTMLParagraphElement>("connectHint"),
+  autoReconnectToggle: byId<HTMLInputElement>("autoReconnectToggle"),
   liveBadge: byId<HTMLSpanElement>("liveBadge"),
   liveText: byId<HTMLSpanElement>("liveText"),
   viewToggle: byId<HTMLDivElement>("viewToggle"),
@@ -240,6 +259,8 @@ function applyPersistedSettings(saved: Partial<PersistedSettings>): void {
   state.autoScroll = boolOr(saved.autoScroll, state.autoScroll);
   state.dtr = boolOr(saved.dtr, state.dtr);
   state.rts = boolOr(saved.rts, state.rts);
+  state.autoReconnect = boolOr(saved.autoReconnect, state.autoReconnect);
+  ui.autoReconnectToggle.checked = state.autoReconnect;
   state.preferredPort = textOr(saved.port, "");
   const addresses = saved.netAddresses;
   state.netAddresses = {
@@ -308,6 +329,7 @@ function collectSettings(): PersistedSettings {
     repeatInterval: ui.repeatInterval.value,
     dtr: state.dtr,
     rts: state.rts,
+    autoReconnect: state.autoReconnect,
   };
 }
 
@@ -513,6 +535,9 @@ function bindEvents(): void {
   ui.connectBtn.addEventListener("click", () => {
     void toggleConnection();
   });
+  ui.autoReconnectToggle.addEventListener("change", () => {
+    setAutoReconnect(ui.autoReconnectToggle.checked);
+  });
   ui.connectionForm.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") {
       return;
@@ -521,7 +546,7 @@ function bindEvents(): void {
     if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) {
       return;
     }
-    if (state.connected || state.connecting) {
+    if (state.connected || state.connecting || state.reconnecting) {
       return;
     }
     event.preventDefault();
@@ -664,6 +689,9 @@ function setProtocol(next: Protocol, initialize = false): void {
   }
   if (state.protocol !== "serial") {
     state.netAddresses[state.protocol] = ui.netAddress.value;
+  }
+  if (!state.reconnecting) {
+    reconnectTarget = null;
   }
   state.protocol = next;
   if (next !== "serial") {
@@ -916,6 +944,10 @@ function currentPortName(): string {
 }
 
 async function toggleConnection(): Promise<void> {
+  if (state.reconnecting) {
+    cancelAutoReconnect(true);
+    return;
+  }
   if (state.connecting) {
     return;
   }
@@ -927,7 +959,7 @@ async function toggleConnection(): Promise<void> {
 }
 
 async function connect(): Promise<void> {
-  if (state.connected || state.connecting) {
+  if (state.connected || state.connecting || state.reconnecting) {
     return;
   }
   if (state.protocol !== "serial") {
@@ -958,6 +990,8 @@ async function connect(): Promise<void> {
     parity: ui.parity.value,
     stopBits: ui.stopBits.value,
   };
+  manualClosePending = false;
+  reconnectTarget = { protocol: "serial", serial: config };
   state.connecting = true;
   updateConnectionUI();
   try {
@@ -981,7 +1015,7 @@ async function connect(): Promise<void> {
 }
 
 async function connectNetwork(): Promise<void> {
-  if (state.connected || state.connecting) {
+  if (state.connected || state.connecting || state.reconnecting) {
     return;
   }
   clearError();
@@ -1003,6 +1037,8 @@ async function connectNetwork(): Promise<void> {
     address,
     localPort,
   };
+  manualClosePending = false;
+  reconnectTarget = { protocol: state.protocol, network: config };
   state.connecting = true;
   updateConnectionUI();
   try {
@@ -1027,6 +1063,9 @@ async function connectNetwork(): Promise<void> {
 
 async function disconnect(): Promise<void> {
   stopRepeat();
+  cancelAutoReconnect(false);
+  manualClosePending = true;
+  reconnectTarget = null;
   let failed = false;
   try {
     if (state.protocol === "serial") {
@@ -1042,18 +1081,25 @@ async function disconnect(): Promise<void> {
   if (!failed) {
     toast(t("toast.disconnected"), "info");
   }
+  window.setTimeout(() => {
+    manualClosePending = false;
+  }, 1200);
 }
 
 function applyStatus(status: SerialStatus, message?: string): void {
   const wasConnected = state.connected;
+  const wasReconnecting = state.reconnecting;
   const previousConnectedAt = state.connectedAtMs;
   state.status = status;
 
   if (status.connected) {
-    const newSession = !wasConnected || previousConnectedAt !== status.connectedAt;
+    if (wasReconnecting) {
+      resetReconnectTracking();
+    }
+    const newSession = wasReconnecting || !wasConnected || previousConnectedAt !== status.connectedAt;
     state.connected = true;
     state.connecting = false;
-    state.connectedAtMs = status.connectedAt || Date.now();
+    state.connectedAtMs = wasReconnecting ? Date.now() : status.connectedAt || Date.now();
     if (newSession) {
       state.rxTotal = status.rxBytes;
       state.txTotal = status.txBytes;
@@ -1073,7 +1119,10 @@ function applyStatus(status: SerialStatus, message?: string): void {
     updateConnectionUI();
     updateStatsDom();
     startPolling();
-    if (message) {
+    if (wasReconnecting) {
+      clearError();
+      toast(t("toast.reconnected"), "success");
+    } else if (message) {
       showError(message);
       toast(message, "error");
     }
@@ -1085,19 +1134,24 @@ function applyStatus(status: SerialStatus, message?: string): void {
   if (message) {
     showError(message);
     toast(message, "error");
+    maybeStartAutoReconnect(message);
   }
 }
 
 function applyNetworkStatus(status: NetworkStatus, message?: string): void {
   const wasConnected = state.connected;
+  const wasReconnecting = state.reconnecting;
   const previousConnectedAt = state.connectedAtMs;
   state.netStatus = status;
   if (status.connected) {
-    const newSession = !wasConnected || previousConnectedAt !== status.connectedAt;
+    if (wasReconnecting) {
+      resetReconnectTracking();
+    }
+    const newSession = wasReconnecting || !wasConnected || previousConnectedAt !== status.connectedAt;
     state.connected = true;
     state.connecting = false;
     state.status = null;
-    state.connectedAtMs = status.connectedAt || Date.now();
+    state.connectedAtMs = wasReconnecting ? Date.now() : status.connectedAt || Date.now();
     if (newSession) {
       state.rxTotal = status.rxBytes;
       state.txTotal = status.txBytes;
@@ -1113,7 +1167,10 @@ function applyNetworkStatus(status: NetworkStatus, message?: string): void {
     updateConnectionUI();
     updateStatsDom();
     startPolling();
-    if (message) {
+    if (wasReconnecting) {
+      clearError();
+      toast(t("toast.reconnected"), "success");
+    } else if (message) {
       showError(message);
       toast(message, "error");
     }
@@ -1123,6 +1180,7 @@ function applyNetworkStatus(status: NetworkStatus, message?: string): void {
   if (message) {
     showError(message);
     toast(message, "error");
+    maybeStartAutoReconnect(message);
   }
 }
 
@@ -1147,12 +1205,180 @@ function applyDisconnectedState(): void {
   updateStatsDom();
 }
 
+function clearReconnectTimer(): void {
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function resetReconnectTracking(): void {
+  clearReconnectTimer();
+  reconnectToken += 1;
+  state.reconnecting = false;
+  state.reconnectAttempt = 0;
+  state.reconnectNextAt = 0;
+}
+
+function cancelAutoReconnect(notify: boolean): void {
+  if (!state.reconnecting) {
+    return;
+  }
+  resetReconnectTracking();
+  reconnectTarget = null;
+  state.connecting = false;
+  updateConnectionUI();
+  if (notify) {
+    toast(t("toast.reconnectCancelled"), "info");
+  }
+}
+
+function stopAutoReconnectAfterFailure(): void {
+  resetReconnectTracking();
+  reconnectTarget = null;
+  state.connecting = false;
+  updateConnectionUI();
+  const message = t("error.reconnectFailed");
+  showError(message);
+  toast(message, "error");
+}
+
+function scheduleReconnectAttempt(): void {
+  if (!state.reconnecting) {
+    return;
+  }
+  if (state.reconnectAttempt >= AUTO_RECONNECT_MAX_ATTEMPTS) {
+    stopAutoReconnectAfterFailure();
+    return;
+  }
+  state.reconnectAttempt += 1;
+  const delay = Math.min(
+    AUTO_RECONNECT_MAX_DELAY_MS,
+    AUTO_RECONNECT_BASE_DELAY_MS * 2 ** (state.reconnectAttempt - 1),
+  );
+  state.reconnectNextAt = Date.now() + delay;
+  clearReconnectTimer();
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    void runReconnectAttempt();
+  }, delay);
+  updateConnectionUI();
+}
+
+async function runReconnectAttempt(): Promise<void> {
+  const target = reconnectTarget;
+  if (!state.reconnecting || !target) {
+    return;
+  }
+  const token = reconnectToken;
+  state.connecting = true;
+  state.reconnectNextAt = 0;
+  updateConnectionUI();
+  try {
+    if (target.protocol === "serial" && target.serial) {
+      try {
+        const ports = await SerialService.ListPorts();
+        if (token !== reconnectToken) {
+          return;
+        }
+        if (ports) {
+          state.ports = ports;
+          fillPortOptions();
+        }
+      } catch {
+        // Opening the saved port may still work while enumeration is catching up.
+      }
+      if (token !== reconnectToken) {
+        return;
+      }
+      const status = await SerialService.OpenPort(target.serial);
+      if (token !== reconnectToken) {
+        return;
+      }
+      if (!status.connected) {
+        throw new Error(t("error.openFailed"));
+      }
+      applyStatus(status);
+      return;
+    }
+    if (target.network) {
+      const status = await NetworkService.Open(target.network);
+      if (token !== reconnectToken) {
+        return;
+      }
+      if (!status.connected) {
+        throw new Error(t("error.openFailed"));
+      }
+      applyNetworkStatus(status);
+      return;
+    }
+    throw new Error(t("error.reconnectFailed"));
+  } catch {
+    if (token !== reconnectToken) {
+      return;
+    }
+    state.connecting = false;
+    if (state.connected) {
+      return;
+    }
+    if (state.reconnectAttempt >= AUTO_RECONNECT_MAX_ATTEMPTS) {
+      stopAutoReconnectAfterFailure();
+    } else {
+      scheduleReconnectAttempt();
+    }
+  } finally {
+    if (token === reconnectToken && state.reconnecting && !state.connected) {
+      state.connecting = false;
+      updateConnectionUI();
+    }
+  }
+}
+
+function maybeStartAutoReconnect(message: string): void {
+  if (!state.autoReconnect || state.reconnecting || manualClosePending || !message || !reconnectTarget) {
+    return;
+  }
+  state.reconnecting = true;
+  state.reconnectAttempt = 0;
+  state.reconnectNextAt = 0;
+  reconnectToken += 1;
+  scheduleReconnectAttempt();
+}
+
+function updateReconnectCountdown(): void {
+  if (!state.reconnecting) {
+    return;
+  }
+  if (state.connecting) {
+    ui.statusMeta.textContent = t("status.reconnectOpening");
+    return;
+  }
+  const remaining = Math.max(1, Math.ceil((state.reconnectNextAt - Date.now()) / 1000));
+  ui.statusMeta.textContent = t("status.reconnectDelay", { seconds: remaining });
+}
+
+function setAutoReconnect(enabled: boolean): void {
+  state.autoReconnect = enabled;
+  ui.autoReconnectToggle.checked = enabled;
+  scheduleSaveSettings();
+  if (!enabled) {
+    cancelAutoReconnect(false);
+  }
+}
+
 function updateConnectionUI(): void {
   const connected = state.connected;
-  const busy = connected || state.connecting;
+  const busy = connected || state.connecting || state.reconnecting;
   const serial = state.protocol === "serial";
   ui.statusPill.classList.toggle("is-connected", connected);
-  if (state.connecting) {
+  ui.statusPill.classList.toggle("is-reconnecting", state.reconnecting);
+  if (state.reconnecting) {
+    ui.statusText.textContent = t("status.reconnecting", {
+      attempt: state.reconnectAttempt,
+      max: AUTO_RECONNECT_MAX_ATTEMPTS,
+    });
+    updateReconnectCountdown();
+  } else if (state.connecting) {
     ui.statusText.textContent = t("status.connecting");
     ui.statusMeta.textContent = t("status.opening");
   } else if (connected && serial) {
@@ -1174,10 +1400,19 @@ function updateConnectionUI(): void {
     ui.statusText.textContent = t("status.disconnected");
     ui.statusMeta.textContent = serial ? t("status.metaIdle") : t("status.metaNetIdle");
   }
-  ui.connectBtn.textContent = connected ? t("action.disconnect") : state.connecting ? t("action.connecting") : t("action.connect");
-  ui.connectBtn.classList.toggle("is-connected", connected);
-  ui.connectBtn.disabled = state.connecting;
-  ui.connectHint.textContent = connected ? (serial ? t("hint.connected") : t("hint.connectedNet")) : serial ? t("hint.connect") : t("hint.connectNet");
+  if (state.reconnecting) {
+    ui.connectBtn.textContent = t("action.cancelReconnect");
+    ui.connectBtn.classList.remove("is-connected");
+    ui.connectBtn.disabled = false;
+    ui.connectHint.textContent = t("hint.reconnecting");
+  } else {
+    ui.connectBtn.textContent = connected ? t("action.disconnect") : state.connecting ? t("action.connecting") : t("action.connect");
+    ui.connectBtn.classList.toggle("is-connected", connected);
+    ui.connectBtn.disabled = state.connecting;
+    ui.connectHint.textContent = connected ? (serial ? t("hint.connected") : t("hint.connectedNet")) : serial ? t("hint.connect") : t("hint.connectNet");
+  }
+  ui.connectBtn.classList.toggle("is-reconnecting", state.reconnecting);
+  ui.autoReconnectToggle.checked = state.autoReconnect;
   ui.connectionSubtitle.textContent = serial ? t("panel.connectionSubtitle") : t("panel.netSubtitle");
   ui.manualToggle.textContent = state.manual ? t("action.manualList") : t("action.manualInput");
   ui.portSelect.disabled = busy || state.ports.length === 0;
@@ -1381,6 +1616,7 @@ function startSessionTimer(): void {
   sessionTimer = window.setInterval(() => {
     updateRate();
     updateStatsDom();
+    updateReconnectCountdown();
   }, 1000);
 }
 

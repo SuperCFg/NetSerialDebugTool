@@ -200,6 +200,13 @@
         </div>
 
         <div class="connection-actions">
+          <label class="reconnect-row">
+            <input id="autoReconnectToggle" type="checkbox" />
+            <span class="reconnect-copy">
+              <span data-i18n="label.autoReconnect">自动重连</span>
+              <small data-i18n="hint.autoReconnect">异常断开时自动重试</small>
+            </span>
+          </label>
           <button class="btn btn-primary btn-block" id="connectBtn" type="button" data-i18n="action.connect">连接串口</button>
           <p class="connect-hint" id="connectHint" data-i18n="hint.connect">连接前请关闭其他串口工具</p>
         </div>

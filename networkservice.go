@@ -784,6 +784,10 @@ func (n *NetworkService) friendlyNetworkError(err error) string {
 		return n.localize("连接超时", "Connection timed out")
 	case strings.Contains(lower, "use of closed network connection"):
 		return n.localize("连接已关闭", "Connection closed")
+	case strings.Contains(lower, "forcibly closed"), strings.Contains(lower, "connection reset"), strings.Contains(lower, "broken pipe"), strings.Contains(lower, "wsarecv"), strings.Contains(lower, "wsasend"):
+		return n.localize("连接已被对端关闭", "Connection closed by peer")
+	case strings.Contains(lower, "actively refused"), strings.Contains(lower, "connectex"):
+		return n.localize("连接被拒绝，目标端口未开放", "Connection refused; the target port is not open")
 	}
 	return message
 }
