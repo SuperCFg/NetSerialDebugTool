@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-SerialKit is a serial-port and network debugging tool built with **Go + Wails 3**. It supports serial ports plus TCP, UDP, and WebSocket endpoints in one native window; frontend assets are embedded in the binary, and the Windows build is a single portable `.exe`.
+SerialKit is a serial-port and network debugging tool built with **Go + Wails 3**. It supports serial ports plus TCP, UDP, and WebSocket endpoints in one native window; frontend assets are embedded in the binary. Windows builds are available as a single portable `.exe`, and tagged releases ship native installers for Windows, Linux, and macOS.
 
 ![SerialKit connected in English](docs/screenshots/serialkit-en-connected.png)
 
@@ -47,11 +47,34 @@ When an unexpected disconnect happens, SerialKit retries automatically and shows
 
 ![中文界面（空闲）](docs/screenshots/serialkit-zh-idle.png)
 
-## Run on Windows
+## Install
 
-Double-click `release/SerialKit-<version>-win64/SerialKit.exe`.
+Download the installer for your platform from the [latest release](https://github.com/SuperCFg/NetSerialDebugTool/releases/latest).
 
-Requirements: Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (normally included with Windows 10/11).
+### Windows
+
+Run `SerialKit-<version>-windows-x64-setup.exe` and follow the installer. It creates Start menu and desktop shortcuts and can be removed from **Apps & features**.
+
+Requirements: Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (normally included with Windows 10/11). The installer is not code-signed, so SmartScreen may show a warning.
+
+### Linux
+
+- Debian / Ubuntu: `sudo apt install ./SerialKit-<version>-linux-x64.deb`
+- Fedora / RHEL: `sudo dnf install ./SerialKit-<version>-linux-x64.rpm`
+
+The packages install the `serialkit` command, desktop entry, and icon. Requirements: GTK 4 and WebKitGTK 6.0 (the package declares the runtime dependencies). For serial ports, add your user to the `dialout` group and sign in again.
+
+### macOS
+
+Open `SerialKit-<version>-macos-universal.dmg`, then drag **SerialKit.app** to **Applications**. The app is universal (Apple Silicon + Intel) and requires macOS 12 or newer.
+
+The build is ad-hoc signed but not notarized. On first launch, right-click the app and choose **Open**. If needed, remove the quarantine attribute:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/SerialKit.app
+```
+
+The local Windows portable layout is still available after `./build.sh`: `release/SerialKit-<version>-win64/SerialKit.exe`.
 
 ## Development
 
@@ -103,14 +126,15 @@ The workflow at `.github/workflows/release.yml` builds Windows x64, Linux x64, a
 
 `publish.sh` checks the current branch (default `main`) and worktree, then creates and pushes an annotated `v<version>` tag. The version must be `X.Y.Z`.
 
-Artifacts:
+Release assets are native installers, not source archives:
 
-- `SerialKit-<version>-windows-x64.zip`
-- `SerialKit-<version>-linux-x64.tar.gz`
-- `SerialKit-<version>-macos-universal.zip`
-- A matching `.sha256` for each archive
+- `SerialKit-<version>-windows-x64-setup.exe` (NSIS installer)
+- `SerialKit-<version>-linux-x64.deb` (Debian / Ubuntu)
+- `SerialKit-<version>-linux-x64.rpm` (Fedora / RHEL)
+- `SerialKit-<version>-macos-universal.dmg` (drag-to-Applications disk image)
+- A matching `.sha256` for each installer
 
-Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc signed and not notarized; on first launch, right-click the app and choose **Open**. See `README.txt` inside each archive for details.
+Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc signed and not notarized; on first launch, right-click the app and choose **Open**. GitHub also displays automatically generated source archives for the tag; those are not needed to install or run SerialKit.
 
 ## Project layout
 
@@ -123,7 +147,7 @@ Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc 
 ├── publish.sh               tag-based release script
 ├── .github/workflows/       cross-platform GitHub Actions
 ├── scripts/set-version.mjs  writes the version into platform metadata
-├── packaging/README*.txt    per-platform notes inside the archives
+├── packaging/README*.txt    per-platform notes used by the installers
 ├── docs/screenshots/        README screenshots
 ├── build/                   icons and platform build configuration
 └── frontend/                TypeScript + Vite UI

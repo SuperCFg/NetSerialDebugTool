@@ -89,28 +89,43 @@ jobs:
         shell: bash
         run: npm ci --prefix frontend
 
-      - name: Build
-        shell: bash
-        run: wails3 build
-
-      - name: Package Windows portable zip
+      - name: Install NSIS
         shell: pwsh
         run: |
-          $stage = "release/SerialKit-$env:VERSION-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "bin/serialkit.exe" "$stage/SerialKit.exe"
-          Copy-Item "packaging/README.txt" "$stage/README.txt"
-          $zip = "release/SerialKit-$env:VERSION-windows-x64.zip"
-          Compress-Archive -Path $stage -DestinationPath $zip -Force
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $(Split-Path $zip -Leaf)" | Set-Content "$zip.sha256" -Encoding ascii
+          $candidates = @(
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          )
+          $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            choco install nsis --no-progress -y
+            $makensis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $makensis) { throw "NSIS (makensis) was not found after installation" }
+          Split-Path $makensis | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $makensis /VERSION
+
+      - name: Build Windows installer
+        shell: bash
+        run: wails3 task windows:package ARCH=amd64 INSTALL_SCOPE=machine
+
+      - name: Stage Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $installer = Get-ChildItem bin -Filter "SerialKit-amd64-installer.exe" | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer was not produced in bin/" }
+          $out = "release/SerialKit-$env:VERSION-windows-x64-setup.exe"
+          Copy-Item $installer.FullName $out -Force
+          $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $out -Leaf)" | Set-Content "$out.sha256" -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
           name: SerialKit-${{ needs.prepare.outputs.version }}-windows-x64
           path: |
-            release/*windows-x64.zip
-            release/*windows-x64.zip.sha256
+            release/*windows-x64-setup.exe
+            release/*windows-x64-setup.exe.sha256
           if-no-files-found: error
 
   linux:
@@ -156,35 +171,32 @@ jobs:
       - name: Build
         run: wails3 build
 
-      - name: Package Linux tarball
+      - name: Build Linux installers
         run: |
           set -euo pipefail
-          STAGE="release/SerialKit-${VERSION}-linux-x64"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          install -m 0755 bin/serialkit "$STAGE/serialkit"
-          cp packaging/README-linux.txt "$STAGE/README.txt"
-          cp build/appicon.png "$STAGE/serialkit.png"
-          cat > "$STAGE/serialkit.desktop" <<'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=SerialKit
-          Name[zh_CN]=串口调试助手
-          Comment=Serial port debugging tool
-          Exec=serialkit
-          Icon=serialkit
-          Terminal=false
-          Categories=Development;Utility;
-          EOF
-          tar -C release -czf "release/SerialKit-${VERSION}-linux-x64.tar.gz" "SerialKit-${VERSION}-linux-x64"
-          (cd release && sha256sum "SerialKit-${VERSION}-linux-x64.tar.gz" > "SerialKit-${VERSION}-linux-x64.tar.gz.sha256")
+          mkdir -p release
+          rm -f release/*.deb release/*.rpm
+          export GIT_COMMITTER_NAME="SerialKit"
+          export GIT_COMMITTER_EMAIL="serialkit@users.noreply.github.com"
+          GOARCH=amd64 wails3 tool package -name serialkit -format deb -config build/linux/nfpm/nfpm.yaml -out release
+          GOARCH=amd64 wails3 tool package -name serialkit -format rpm -config build/linux/nfpm/nfpm.yaml -out release
+          deb="$(find release -maxdepth 1 -name '*.deb' -print -quit)"
+          rpm="$(find release -maxdepth 1 -name '*.rpm' -print -quit)"
+          test -n "$deb"
+          test -n "$rpm"
+          mv "$deb" "release/SerialKit-${VERSION}-linux-x64.deb"
+          mv "$rpm" "release/SerialKit-${VERSION}-linux-x64.rpm"
+          (cd release && sha256sum "SerialKit-${VERSION}-linux-x64.deb" > "SerialKit-${VERSION}-linux-x64.deb.sha256")
+          (cd release && sha256sum "SerialKit-${VERSION}-linux-x64.rpm" > "SerialKit-${VERSION}-linux-x64.rpm.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
           name: SerialKit-${{ needs.prepare.outputs.version }}-linux-x64
           path: |
-            release/*linux-x64.tar.gz
-            release/*linux-x64.tar.gz.sha256
+            release/*linux-x64.deb
+            release/*linux-x64.deb.sha256
+            release/*linux-x64.rpm
+            release/*linux-x64.rpm.sha256
           if-no-files-found: error
 
   macos:
@@ -223,24 +235,26 @@ jobs:
       - name: Build universal macOS app
         run: wails3 task darwin:package:universal
 
-      - name: Package macOS zip
+      - name: Build macOS installer
         run: |
           set -euo pipefail
-          STAGE="release/SerialKit-${VERSION}-macos-universal"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          cp -R "bin/serialkit.app" "$STAGE/SerialKit.app"
-          cp packaging/README-macos.txt "$STAGE/README.txt"
-          codesign --verify --deep --strict "$STAGE/SerialKit.app"
-          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "release/SerialKit-${VERSION}-macos-universal.zip"
-          (cd release && shasum -a 256 "SerialKit-${VERSION}-macos-universal.zip" > "SerialKit-${VERSION}-macos-universal.zip.sha256")
+          mkdir -p release
+          rm -rf release/dmg-stage
+          mkdir -p release/dmg-stage
+          cp -R "bin/serialkit.app" "release/dmg-stage/SerialKit.app"
+          cp packaging/README-macos.txt "release/dmg-stage/README.txt"
+          ln -s /Applications "release/dmg-stage/Applications"
+          codesign --verify --deep --strict "release/dmg-stage/SerialKit.app"
+          hdiutil create -volname "SerialKit" -srcfolder "release/dmg-stage" -ov -format UDZO "release/SerialKit-${VERSION}-macos-universal.dmg"
+          rm -rf "release/dmg-stage"
+          (cd release && shasum -a 256 "SerialKit-${VERSION}-macos-universal.dmg" > "SerialKit-${VERSION}-macos-universal.dmg.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
           name: SerialKit-${{ needs.prepare.outputs.version }}-macos-universal
           path: |
-            release/*macos-universal.zip
-            release/*macos-universal.zip.sha256
+            release/*macos-universal.dmg
+            release/*macos-universal.dmg.sha256
           if-no-files-found: error
 
   release:
@@ -267,19 +281,27 @@ jobs:
           body: |
             ## SerialKit v${{ needs.prepare.outputs.version }}
 
-            Cross-platform builds are available for Windows, Linux, and macOS.
+            Native installers are attached below for Windows, Linux, and macOS.
+            GitHub also displays automatically generated source archives for this tag;
+            those are not needed to install or run SerialKit.
 
-            ### Downloads
+            ### Installers
 
-            - Windows x64: SerialKit-${{ needs.prepare.outputs.version }}-windows-x64.zip
-            - Linux x64: SerialKit-${{ needs.prepare.outputs.version }}-linux-x64.tar.gz
-            - macOS universal: SerialKit-${{ needs.prepare.outputs.version }}-macos-universal.zip
+            - Windows x64: SerialKit-${{ needs.prepare.outputs.version }}-windows-x64-setup.exe
+            - Linux x64 (Debian/Ubuntu): SerialKit-${{ needs.prepare.outputs.version }}-linux-x64.deb
+            - Linux x64 (Fedora/RHEL): SerialKit-${{ needs.prepare.outputs.version }}-linux-x64.rpm
+            - macOS universal: SerialKit-${{ needs.prepare.outputs.version }}-macos-universal.dmg
 
-            Each archive has a matching .sha256 checksum.
+            Each installer has a matching .sha256 checksum.
 
             ### Platform notes
 
-            - Windows 10/11 requires the WebView2 Runtime (normally preinstalled).
-            - Linux requires GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04+ packages are listed in the archive README).
+            - Windows 10/11 x64 requires the WebView2 Runtime (normally preinstalled). The installer is not code-signed, so SmartScreen may warn.
+            - Linux requires GTK 4 and WebKitGTK 6.0. Install the .deb on Debian/Ubuntu or the .rpm on Fedora/RHEL.
             - The macOS application is ad-hoc signed and not notarized. On first launch, right-click the app and choose Open.
-          files: dist/*
+          files: |
+            dist/*.exe
+            dist/*.deb
+            dist/*.rpm
+            dist/*.dmg
+            dist/*.sha256

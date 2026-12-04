@@ -19,7 +19,7 @@ usage() {
 SerialKit 发布脚本
 
 从 build/config.yml 读取版本（或使用 --version 指定），创建并推送 v<版本>
-标签，触发 GitHub Actions 构建 Windows、Linux、macOS 三个平台并创建 Release。
+标签，触发 GitHub Actions 构建 Windows、Linux、macOS 安装包并创建 Release。
 
 用法:
   ./publish.sh [选项]
@@ -163,6 +163,7 @@ git tag -a "$TAG" -m "SerialKit $VERSION"
 log "推送标签到 $REMOTE"
 git push "$REMOTE" "$TAG"
 
-printf '\n已触发 GitHub Actions 构建。\n'
+printf '\n已触发 GitHub Actions 构建各平台安装包。\n'
 printf '  工作流: %s\n' "$ACTIONS_URL"
 printf '  发布页: %s\n' "$RELEASE_URL"
+printf '  发布页只包含安装包；GitHub 自动生成的源码压缩包可忽略。\n'

@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-使用 **Go + Wails 3** 开发的串口与网络调试工具，支持串口以及 TCP、UDP、WebSocket 端点。界面运行在原生窗口中，Windows 使用 WebView2（Linux/macOS 使用 WebKit），前端资源已嵌入程序；Windows 版本编译后为单个便携 `.exe`。
+使用 **Go + Wails 3** 开发的串口与网络调试工具，支持串口以及 TCP、UDP、WebSocket 端点。界面运行在原生窗口中，Windows 使用 WebView2（Linux/macOS 使用 WebKit），前端资源已嵌入程序；Windows 版本可编译为单个便携 `.exe`，正式 Release 同时提供 Windows、Linux、macOS 安装包。
 
 ![中文界面（已连接）](docs/screenshots/serialkit-zh-connected.png)
 
@@ -47,11 +47,34 @@
 
 ![English idle](docs/screenshots/serialkit-en-idle.png)
 
-## 直接运行
+## 安装
 
-双击 `release/SerialKit-<版本>-win64/SerialKit.exe`。
+从 [最新 Release](https://github.com/SuperCFg/NetSerialDebugTool/releases/latest) 下载对应平台的安装包。
 
-运行环境：Windows 10/11 64 位，以及 Microsoft Edge WebView2 Runtime（Win10/11 通常自带）。
+### Windows
+
+运行 `SerialKit-<版本>-windows-x64-setup.exe`，按向导完成安装。安装器会创建开始菜单和桌面快捷方式，可在 **应用和功能** 中卸载。
+
+运行环境：Windows 10/11 64 位，以及 Microsoft Edge WebView2 Runtime（Win10/11 通常自带）。安装包未做代码签名，SmartScreen 可能提示未知发布者。
+
+### Linux
+
+- Debian / Ubuntu：`sudo apt install ./SerialKit-<版本>-linux-x64.deb`
+- Fedora / RHEL：`sudo dnf install ./SerialKit-<版本>-linux-x64.rpm`
+
+安装后会提供 `serialkit` 命令、桌面入口和图标。运行环境：GTK 4 与 WebKitGTK 6.0（安装包已声明依赖）。串口用户需要加入 `dialout` 组并重新登录。
+
+### macOS
+
+打开 `SerialKit-<版本>-macos-universal.dmg`，把 **SerialKit.app** 拖到 **Applications**。应用为 universal 版本（Apple Silicon + Intel），需要 macOS 12 或更高版本。
+
+当前为 ad-hoc 签名、未公证。首次启动请右键应用选择 **打开**；如有需要可移除隔离属性：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/SerialKit.app
+```
+
+Windows 本地便携版仍可通过 `./build.sh` 生成：`release/SerialKit-<版本>-win64/SerialKit.exe`。
 
 ## 开发
 
@@ -103,14 +126,15 @@ wails3 dev
 
 `publish.sh` 会检查当前分支（默认 `main`）和工作区，然后创建并推送带注释的 `v<版本>` 标签。版本号必须是 `X.Y.Z`。
 
-构建产物：
+Release 附件是各平台安装包，不是源码包：
 
-- `SerialKit-<版本>-windows-x64.zip`
-- `SerialKit-<版本>-linux-x64.tar.gz`
-- `SerialKit-<版本>-macos-universal.zip`
-- 每个压缩包对应的 `.sha256`
+- `SerialKit-<版本>-windows-x64-setup.exe`（NSIS 安装器）
+- `SerialKit-<版本>-linux-x64.deb`（Debian / Ubuntu）
+- `SerialKit-<版本>-linux-x64.rpm`（Fedora / RHEL）
+- `SerialKit-<版本>-macos-universal.dmg`（拖入 Applications 的磁盘映像）
+- 每个安装包对应的 `.sha256`
 
-平台说明：Linux 需要 GTK 4 + WebKitGTK 6.0；macOS 版本为 ad-hoc 签名、未公证，首次打开需右键选择“打开”。详细说明见压缩包内 `README.txt`。
+平台说明：Linux 需要 GTK 4 + WebKitGTK 6.0；macOS 版本为 ad-hoc 签名、未公证，首次打开需右键选择“打开”。GitHub 还会自动显示该标签的源码压缩包，安装和运行 SerialKit 不需要它们。
 
 ## 目录结构
 
@@ -123,7 +147,7 @@ wails3 dev
 ├── publish.sh               发布脚本（推送标签触发 GitHub Actions）
 ├── .github/workflows/       GitHub Actions 跨平台构建
 ├── scripts/set-version.mjs  构建时写入版本号
-├── packaging/README*.txt    各平台压缩包内使用说明
+├── packaging/README*.txt    各平台安装包使用说明
 ├── docs/screenshots/        README 截图
 ├── build/                   图标和各平台构建配置
 └── frontend/                TypeScript + Vite 界面

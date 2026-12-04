@@ -9,7 +9,7 @@ platform: "linux"
 version: "1.0.0"
 section: "default"
 priority: "extra"
-maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
+maintainer: "SerialKit <serialkit@users.noreply.github.com>"
 description: "Serial port debugging tool"
 vendor: "SerialKit"
 homepage: "https://github.com/SuperCFg/NetSerialDebugTool"

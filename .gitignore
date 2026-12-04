@@ -14,6 +14,7 @@ build/*.ps1
 build/window-capture.png
 build/meta-crop.png
 build/windows/icon-preview.png
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 
 # Editor and OS files
 .DS_Store
