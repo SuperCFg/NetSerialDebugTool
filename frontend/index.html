@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light" />
+  <title>串口调试助手 · SerialKit</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3.5 12h3.2l2.1-5.4 4.2 10.8 2.4-5.8 1.7 2.6h3.4" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title">串口调试助手</div>
+          <div class="brand-sub">SerialKit</div>
+        </div>
+      </div>
+
+      <div class="header-status">
+        <div class="status-pill" id="statusPill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="statusText">未连接</span>
+        </div>
+        <div class="status-meta" id="statusMeta">选择串口开始调试</div>
+      </div>
+
+      <div class="header-right">
+        <span class="header-version">v1.0.0</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="panel connection-panel" aria-label="串口连接设置">
+        <div class="panel-head">
+          <div>
+            <h2>连接设置</h2>
+            <p>串口与通信参数</p>
+          </div>
+          <button class="icon-btn" id="refreshBtn" type="button" title="刷新串口列表" aria-label="刷新串口列表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6.01" />
+              <path d="M20.5 4v5h-5" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="connection-form" id="connectionForm">
+          <div class="alert" id="errorBanner" role="alert" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7.5v5.5" />
+              <path d="M12 16.5h.01" />
+            </svg>
+            <span id="errorText"></span>
+            <button class="alert-close" id="errorClose" type="button" aria-label="关闭提示">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="field">
+            <div class="field-label">
+              <label for="portSelect">串口</label>
+              <button class="link-btn" id="manualToggle" type="button">手动输入</button>
+            </div>
+            <div class="select-shell" id="portSelectShell">
+              <select id="portSelect" aria-label="串口"></select>
+              <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </div>
+            <input class="input mono" id="manualPort" type="text" placeholder="COM3 或 /dev/ttyUSB0" aria-label="手动输入串口" autocomplete="off" spellcheck="false" hidden />
+            <div class="port-detail" id="portDetail"></div>
+          </div>
+
+          <div class="field">
+            <label for="baudRate">波特率</label>
+            <input class="input mono" id="baudRate" type="number" list="baudList" min="1" max="12000000" step="1" value="115200" inputmode="numeric" autocomplete="off" />
+            <datalist id="baudList">
+              <option value="9600"></option>
+              <option value="19200"></option>
+              <option value="38400"></option>
+              <option value="57600"></option>
+              <option value="115200"></option>
+              <option value="230400"></option>
+              <option value="460800"></option>
+              <option value="921600"></option>
+              <option value="1000000"></option>
+              <option value="2000000"></option>
+            </datalist>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="dataBits">数据位</label>
+              <div class="select-shell">
+                <select id="dataBits">
+                  <option value="8" selected>8</option>
+                  <option value="7">7</option>
+                  <option value="6">6</option>
+                  <option value="5">5</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+            </div>
+            <div class="field">
+              <label for="parity">校验</label>
+              <div class="select-shell">
+                <select id="parity">
+                  <option value="none" selected>无</option>
+                  <option value="odd">奇校验</option>
+                  <option value="even">偶校验</option>
+                  <option value="mark">Mark</option>
+                  <option value="space">Space</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+            </div>
+            <div class="field">
+              <label for="stopBits">停止位</label>
+              <div class="select-shell">
+                <select id="stopBits">
+                  <option value="1" selected>1</option>
+                  <option value="1.5">1.5</option>
+                  <option value="2">2</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="field field-signals">
+            <div class="field-label">
+              <span>线路信号</span>
+              <span class="field-hint">连接后即时生效</span>
+            </div>
+            <div class="signal-row">
+              <button class="signal-toggle is-on" id="dtrToggle" type="button" aria-pressed="true">
+                <span class="signal-dot" aria-hidden="true"></span>
+                <span>DTR</span>
+              </button>
+              <button class="signal-toggle is-on" id="rtsToggle" type="button" aria-pressed="true">
+                <span class="signal-dot" aria-hidden="true"></span>
+                <span>RTS</span>
+              </button>
+            </div>
+            <div class="signal-readout" id="signalReadout" aria-label="调制解调器输入信号">
+              <span class="signal-chip" id="ctsChip"><i aria-hidden="true"></i>CTS</span>
+              <span class="signal-chip" id="dsrChip"><i aria-hidden="true"></i>DSR</span>
+              <span class="signal-chip" id="dcdChip"><i aria-hidden="true"></i>DCD</span>
+              <span class="signal-chip" id="riChip"><i aria-hidden="true"></i>RI</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="connection-actions">
+          <button class="btn btn-primary btn-block" id="connectBtn" type="button">连接串口</button>
+          <p class="connect-hint" id="connectHint">连接前请关闭其他串口工具</p>
+        </div>
+      </aside>
+
+      <section class="main-column">
+        <section class="panel console-panel" aria-label="接收监视器">
+          <div class="console-head">
+            <div class="console-title">
+              <h2>接收监视器</h2>
+              <span class="live-badge" id="liveBadge">
+                <i aria-hidden="true"></i>
+                <span id="liveText">待连接</span>
+              </span>
+            </div>
+
+            <div class="console-tools">
+              <div class="segmented" id="viewToggle" role="group" aria-label="显示格式">
+                <button type="button" data-view="text" class="active" aria-pressed="true">文本</button>
+                <button type="button" data-view="hex" aria-pressed="false">HEX</button>
+              </div>
+              <span class="tool-divider" aria-hidden="true"></span>
+              <button class="icon-btn is-on" id="timestampBtn" type="button" title="显示时间戳" aria-label="显示时间戳" aria-pressed="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+              </button>
+              <button class="icon-btn is-on" id="autoScrollBtn" type="button" title="自动滚动" aria-label="自动滚动" aria-pressed="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12" /><path d="m7 11 5 5 5-5" /><path d="M5 20h14" /></svg>
+              </button>
+              <button class="icon-btn" id="pauseBtn" type="button" title="暂停接收" aria-label="暂停接收" aria-pressed="false">
+                <svg class="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6v12M15 6v12" /></svg>
+                <svg class="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="m8 5 11 7-11 7V5Z" /></svg>
+              </button>
+              <button class="icon-btn" id="clearBtn" type="button" title="清空接收区" aria-label="清空接收区">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16" /><path d="M9 7V5h6v2" /><path d="m6 7 1 12h10l1-12" /><path d="M10 11v5M14 11v5" /></svg>
+              </button>
+              <button class="icon-btn" id="exportBtn" type="button" title="导出日志" aria-label="导出日志">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11" /><path d="m7.5 10.5 4.5 4.5 4.5-4.5" /><path d="M5 20h14" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="console-stage">
+            <div class="console-scroll" id="consoleScroll">
+              <div class="log text-mode" id="log" role="log" aria-label="串口数据"></div>
+            </div>
+
+            <div class="empty-state" id="emptyState">
+              <div class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 64 64" fill="none" stroke="currentColor">
+                  <rect x="8" y="12" width="48" height="40" rx="8" stroke-width="1.5" opacity=".34" />
+                  <path d="M8 22h48" stroke-width="1.5" opacity=".22" />
+                  <circle cx="15" cy="17" r="1.6" fill="currentColor" stroke="none" opacity=".55" />
+                  <circle cx="21" cy="17" r="1.6" fill="currentColor" stroke="none" opacity=".35" />
+                  <path d="m18 31 6 5-6 5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".9" />
+                  <path d="M30 41h14" stroke-width="2.2" stroke-linecap="round" opacity=".55" />
+                  <path d="M46 12V6M52 14l3.5-3.5M40 14l-3.5-3.5" stroke-width="1.5" stroke-linecap="round" opacity=".35" />
+                </svg>
+              </div>
+              <h3>等待串口数据</h3>
+              <p>选择串口并连接后，接收到的数据会实时显示在这里</p>
+              <div class="empty-steps" aria-hidden="true">
+                <span><b>01</b>选择串口</span>
+                <i></i>
+                <span><b>02</b>设置参数</span>
+                <i></i>
+                <span><b>03</b>开始接收</span>
+              </div>
+            </div>
+
+            <div class="paused-overlay" id="pausedOverlay" hidden>
+              <span class="paused-dot" aria-hidden="true"></span>
+              <span>已暂停接收 · <strong id="pausedBytes">0 B</strong> 待显示</span>
+            </div>
+          </div>
+
+          <div class="console-footer">
+            <div class="stats">
+              <span class="stat"><em>RX</em><b id="rxBytes">0 B</b></span>
+              <span class="stat"><em>TX</em><b id="txBytes">0 B</b></span>
+              <span class="stat"><em>RX/s</em><b id="rxRate">0 B/s</b></span>
+              <span class="stat"><em>会话</em><b id="sessionTime">00:00</b></span>
+            </div>
+            <div class="footer-right">
+              <span id="lineCount">0 行</span>
+              <span class="dot-sep" aria-hidden="true"></span>
+              <span id="encodingLabel">UTF-8</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel send-panel" aria-label="数据发送">
+          <div class="send-head">
+            <div class="send-title">
+              <h2>发送</h2>
+              <div class="segmented segmented-sm" id="sendModeToggle" role="group" aria-label="发送格式">
+                <button type="button" data-mode="text" class="active" aria-pressed="true">文本</button>
+                <button type="button" data-mode="hex" aria-pressed="false">HEX</button>
+              </div>
+            </div>
+
+            <div class="send-options">
+              <label for="lineEnding">行尾</label>
+              <div class="select-shell compact">
+                <select id="lineEnding" aria-label="行尾符">
+                  <option value="none" selected>无</option>
+                  <option value="cr">CR</option>
+                  <option value="lf">LF</option>
+                  <option value="crlf">CRLF</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+              <label class="switch" title="按设定间隔循环发送">
+                <input type="checkbox" id="repeatToggle" />
+                <span class="switch-track" aria-hidden="true"></span>
+                <span>循环</span>
+              </label>
+              <input class="input mono repeat-interval" id="repeatInterval" type="number" min="50" max="60000" step="50" value="1000" aria-label="循环间隔（毫秒）" title="循环间隔（毫秒）" disabled />
+            </div>
+          </div>
+
+          <div class="send-body">
+            <textarea class="send-input" id="sendInput" placeholder="输入要发送的数据…" spellcheck="false"></textarea>
+            <div class="send-actions">
+              <div class="send-meta">
+                <span id="sendByteCount">0 字节</span>
+                <span class="meta-sep" aria-hidden="true"></span>
+                <span id="sendEncoding">UTF-8</span>
+                <span class="meta-hint">Ctrl + Enter 发送</span>
+              </div>
+              <button class="btn btn-primary btn-send" id="sendBtn" type="button">
+                <span id="sendBtnText">发送</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-8-8-4L21 3Z" /></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-left">
+        <span class="footer-dot" aria-hidden="true"></span>
+        <span>本地串口 · 数据不离开设备</span>
+      </div>
+      <div class="footer-right">
+        <span>SerialKit 1.0.0</span>
+        <span class="dot-sep" aria-hidden="true"></span>
+        <span>Wails 3</span>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span class="toast-mark" id="toastMark" aria-hidden="true"></span>
+    <span id="toastMessage"></span>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

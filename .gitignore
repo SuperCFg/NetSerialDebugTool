@@ -1,0 +1,23 @@
+# Build output
+bin/
+release/
+.task/
+.wails/
+*.syso
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local UI test artifacts
+build/*.ps1
+build/window-capture.png
+build/meta-crop.png
+build/windows/icon-preview.png
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

@@ -1,0 +1,17 @@
+{
+  "fixed": {
+    "file_version": "1.0.0",
+    "product_version": "1.0.0"
+  },
+  "info": {
+    "0409": {
+      "FileVersion": "1.0.0",
+      "ProductVersion": "1.0.0",
+      "CompanyName": "SerialKit",
+      "FileDescription": "串口调试与数据监视工具",
+      "LegalCopyright": "© 2026 SerialKit",
+      "ProductName": "串口调试助手",
+      "Comments": "Go + Wails3 串口调试工具"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=串口调试助手
+Comment=Serial port debugging tool
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/serialkit.exe %u
+Terminal=false
+Type=Application
+Icon=serialkit.exe
+Categories=Utility;
+StartupWMClass=serialkit.exe
+
+ 
