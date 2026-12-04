@@ -105,6 +105,14 @@ fi
 
 git fetch "$REMOTE" --tags --force >/dev/null 2>&1 || die "无法从 $REMOTE 获取标签"
 
+if git rev-parse --verify -q "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
+  LOCAL_HEAD="$(git rev-parse HEAD)"
+  REMOTE_HEAD="$(git rev-parse "refs/remotes/$REMOTE/$BRANCH")"
+  if [[ "$LOCAL_HEAD" != "$REMOTE_HEAD" ]]; then
+    die "本地 $BRANCH 与 $REMOTE/$BRANCH 不一致，请先 pull 或 push"
+  fi
+fi
+
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   die "本地已存在标签 $TAG"
 fi
