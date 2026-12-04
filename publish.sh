@@ -100,7 +100,7 @@ if [[ $ALLOW_DIRTY -eq 0 ]] && ! git diff-index --quiet HEAD --; then
   die "工作区有未提交的已跟踪改动，请先提交，或使用 --allow-dirty"
 fi
 if [[ $ALLOW_DIRTY -eq 1 ]] && ! git diff-index --quiet HEAD --; then
-  printf '警告: 工作区有未提交改动，它们不会进入 $TAG 标签。\n' >&2
+  printf '警告: 工作区有未提交改动，它们不会进入 %s 标签。\n' "$TAG" >&2
 fi
 
 git fetch "$REMOTE" --tags --force >/dev/null 2>&1 || die "无法从 $REMOTE 获取标签"
