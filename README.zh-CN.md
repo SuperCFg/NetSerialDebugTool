@@ -1,8 +1,8 @@
-# SerialKit 串口调试助手
+# SerialKit 串口与网络调试助手
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-使用 **Go + Wails 3** 开发的串口调试与数据监视工具。界面运行在原生窗口中，Windows 使用 WebView2（Linux/macOS 使用 WebKit），前端资源已嵌入程序；Windows 版本编译后为单个便携 `.exe`。
+使用 **Go + Wails 3** 开发的串口与网络调试工具，支持串口以及 TCP、UDP、WebSocket 端点。界面运行在原生窗口中，Windows 使用 WebView2（Linux/macOS 使用 WebKit），前端资源已嵌入程序；Windows 版本编译后为单个便携 `.exe`。
 
 ![中文界面（已连接）](docs/screenshots/serialkit-zh-connected.png)
 
@@ -10,6 +10,8 @@
 
 - 自动枚举串口，显示设备描述、VID/PID、序列号；支持手动输入端口名
 - 波特率、数据位、校验位、停止位可配置
+- **网络调试**：TCP 客户端/服务端、UDP、WebSocket 客户端/服务端；TCP 服务端会向所有已连接客户端广播，UDP 可发送到固定目标或仅监听
+- **统一收发**：时间戳、文本/HEX、暂停、自动滚动、循环发送和日志导出对串口与网络会话通用
 - 文本 / HEX 两种接收显示，支持时间戳、自动滚动、暂停、清空
 - 文本 / HEX 发送，支持无 / CR / LF / CRLF 行尾
 - 循环发送、DTR/RTS 控制、CTS/DSR/DCD/RI 状态显示
@@ -25,6 +27,10 @@
 ![中文界面（已连接）](docs/screenshots/serialkit-zh-connected.png)
 
 ![中文界面（空闲）](docs/screenshots/serialkit-zh-idle.png)
+
+### 网络调试
+
+![中文 TCP 会话](docs/screenshots/serialkit-network-zh.png)
 
 ### English
 
@@ -102,6 +108,7 @@ wails3 dev
 ```text
 ├── main.go                  应用入口、窗口和服务注册
 ├── serialservice.go         串口枚举、打开/关闭、收发、日志导出
+├── networkservice.go        TCP/UDP/WebSocket 传输与会话
 ├── serialports_windows.go   Windows 注册表串口发现
 ├── build.sh                 构建与便携包打包脚本
 ├── publish.sh               发布脚本（推送标签触发 GitHub Actions）
@@ -117,4 +124,4 @@ wails3 dev
 
 ## 说明
 
-连接前请关闭其他占用同一串口的软件；部分开发板需要正确的 DTR/RTS 电平才能收到数据。接收数据需要外接设备或回环线，未接设备时监视器会保持等待状态。
+连接前请关闭其他占用同一串口的软件；部分开发板需要正确的 DTR/RTS 电平才能收到数据。接收数据需要外接设备或回环线，未接设备时监视器会保持等待状态。网络会话请确认目标端口可达且未被防火墙拦截；TCP/WebSocket 服务端监听填写的地址（需要局域网访问时填 `0.0.0.0`），WebSocket 服务端使用 URL 中的路径，例如 `/ws`。

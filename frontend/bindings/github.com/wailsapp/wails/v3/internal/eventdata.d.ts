@@ -12,6 +12,8 @@ import type * as main$0 from "../../../../../serialkit/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "net:data": main$0.NetworkDataEvent;
+            "net:state": main$0.NetworkStateEvent;
             "serial:data": main$0.SerialDataEvent;
             "serial:state": main$0.SerialStateEvent;
         }

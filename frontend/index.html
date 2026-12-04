@@ -44,7 +44,7 @@
         <div class="panel-head">
           <div>
             <h2 data-i18n="panel.connectionTitle">连接设置</h2>
-            <p data-i18n="panel.connectionSubtitle">串口与通信参数</p>
+            <p id="connectionSubtitle" data-i18n="panel.connectionSubtitle">串口与通信参数</p>
           </div>
           <button class="icon-btn" id="refreshBtn" type="button" title="刷新串口列表" aria-label="刷新串口列表" data-i18n-title="action.refreshPorts" data-i18n-aria-label="action.refreshPorts">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -69,6 +69,14 @@
             </button>
           </div>
 
+          <div class="protocol-switch" id="protocolSwitch" role="group" aria-label="调试协议" data-i18n-aria-label="protocol.aria">
+            <button type="button" data-protocol="serial" class="active" aria-pressed="true" data-i18n="protocol.serial">串口</button>
+            <button type="button" data-protocol="tcp" aria-pressed="false" data-i18n="protocol.tcp">TCP</button>
+            <button type="button" data-protocol="udp" aria-pressed="false" data-i18n="protocol.udp">UDP</button>
+            <button type="button" data-protocol="websocket" aria-pressed="false" data-i18n="protocol.websocket">WebSocket</button>
+          </div>
+
+          <div class="protocol-fields" id="serialFields">
           <div class="field">
             <div class="field-label">
               <label for="portSelect" data-i18n="label.port">串口</label>
@@ -162,6 +170,33 @@
               <span class="signal-chip" id="riChip"><i aria-hidden="true"></i>RI</span>
             </div>
           </div>
+          </div>
+
+          <div class="protocol-fields" id="netFields" hidden>
+            <div class="field" id="netModeField">
+              <label for="netMode" data-i18n="label.netMode">模式</label>
+              <div class="select-shell">
+                <select id="netMode">
+                  <option value="client" selected data-i18n="net.client">客户端</option>
+                  <option value="server" data-i18n="net.server">服务端</option>
+                </select>
+                <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-label">
+                <label for="netAddress" id="netAddressLabel" data-i18n="label.netAddress">地址</label>
+                <span class="field-hint" id="netAddressHint" data-i18n="hint.netAddress">host:port</span>
+              </div>
+              <input class="input mono" id="netAddress" type="text" value="" placeholder="127.0.0.1:9000" aria-label="网络地址" data-i18n-aria-label="aria.netAddress" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field" id="netLocalPortField" hidden>
+              <label for="netLocalPort" data-i18n="label.localPort">本地端口</label>
+              <input class="input mono" id="netLocalPort" type="number" min="0" max="65535" step="1" value="9000" inputmode="numeric" autocomplete="off" />
+              <p class="field-note" data-i18n="hint.localPort">0 表示自动分配</p>
+            </div>
+            <div class="port-detail net-detail" id="netDetail"></div>
+          </div>
         </div>
 
         <div class="connection-actions">
@@ -223,14 +258,14 @@
                   <path d="M46 12V6M52 14l3.5-3.5M40 14l-3.5-3.5" stroke-width="1.5" stroke-linecap="round" opacity=".35" />
                 </svg>
               </div>
-              <h3 data-i18n="empty.title">等待串口数据</h3>
-              <p data-i18n="empty.body">选择串口并连接后，接收到的数据会实时显示在这里</p>
+              <h3 id="emptyTitle" data-i18n="empty.title">等待串口数据</h3>
+              <p id="emptyBody" data-i18n="empty.body">选择串口并连接后，接收到的数据会实时显示在这里</p>
               <div class="empty-steps" aria-hidden="true">
-                <span><b>01</b><span data-i18n="empty.step1">选择串口</span></span>
+                <span><b>01</b><span id="emptyStep1" data-i18n="empty.step1">选择串口</span></span>
                 <i></i>
-                <span><b>02</b><span data-i18n="empty.step2">设置参数</span></span>
+                <span><b>02</b><span id="emptyStep2" data-i18n="empty.step2">设置参数</span></span>
                 <i></i>
-                <span><b>03</b><span data-i18n="empty.step3">开始接收</span></span>
+                <span><b>03</b><span id="emptyStep3" data-i18n="empty.step3">开始接收</span></span>
               </div>
             </div>
 
@@ -307,7 +342,7 @@
     <footer class="app-footer">
       <div class="footer-left">
         <span class="footer-dot" aria-hidden="true"></span>
-        <span data-i18n="footer.local">本地串口 · 数据不离开设备</span>
+        <span id="footerLocal" data-i18n="footer.local">本地串口 · 数据不离开设备</span>
       </div>
       <div class="footer-right">
         <span>SerialKit 1.0.0</span>

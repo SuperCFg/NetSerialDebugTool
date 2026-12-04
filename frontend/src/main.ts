@@ -1,24 +1,29 @@
 import "./style.css";
 import { applyStaticTranslations, byteLabel, countLabel, getLanguage, onLanguageChange, setLanguage, t } from "./i18n";
 import { Events, Window } from "@wailsio/runtime";
-import { SerialService } from "../bindings/serialkit";
-import type { PortInfo, SerialConfig, SerialDataEvent, SerialStateEvent, SerialStatus } from "../bindings/serialkit";
-import { SerialData, SerialState } from "../bindings/events";
+import { NetworkService, SerialService } from "../bindings/serialkit";
+import type { NetworkConfig, NetworkDataEvent, NetworkStateEvent, NetworkStatus, PortInfo, SerialConfig, SerialDataEvent, SerialStateEvent, SerialStatus } from "../bindings/serialkit";
+import { NetData, NetState, SerialData, SerialState } from "../bindings/events";
 
 type LogView = "text" | "hex";
 type SendMode = "text" | "hex";
 type Direction = "rx" | "tx";
 type ToastKind = "info" | "success" | "error";
+type Protocol = "serial" | "tcp" | "udp" | "websocket";
+type NetRole = "client" | "server";
+type NetProtocol = Exclude<Protocol, "serial">;
 
 interface IncomingChunk {
   dir: Direction;
   bytes: Uint8Array;
   time: number;
+  peer: string;
 }
 
 interface LogEntry {
   dir: Direction;
   time: number;
+  peer: string;
   chunks: Uint8Array[];
   length: number;
   offset: number;
@@ -50,6 +55,10 @@ const state = {
   ports: [] as PortInfo[],
   view: "text" as LogView,
   sendMode: "text" as SendMode,
+  protocol: "serial" as Protocol,
+  netRole: "client" as NetRole,
+  netStatus: null as NetworkStatus | null,
+  netAddresses: { tcp: "", udp: "", websocket: "" },
   timestamps: true,
   autoScroll: true,
   paused: false,
@@ -98,6 +107,18 @@ const ui = {
   errorBanner: byId<HTMLDivElement>("errorBanner"),
   errorText: byId<HTMLSpanElement>("errorText"),
   errorClose: byId<HTMLButtonElement>("errorClose"),
+  protocolSwitch: byId<HTMLDivElement>("protocolSwitch"),
+  serialFields: byId<HTMLDivElement>("serialFields"),
+  netFields: byId<HTMLDivElement>("netFields"),
+  netModeField: byId<HTMLDivElement>("netModeField"),
+  netMode: byId<HTMLSelectElement>("netMode"),
+  netAddressLabel: byId<HTMLLabelElement>("netAddressLabel"),
+  netAddressHint: byId<HTMLSpanElement>("netAddressHint"),
+  netAddress: byId<HTMLInputElement>("netAddress"),
+  netLocalPortField: byId<HTMLDivElement>("netLocalPortField"),
+  netLocalPort: byId<HTMLInputElement>("netLocalPort"),
+  netDetail: byId<HTMLDivElement>("netDetail"),
+  connectionSubtitle: byId<HTMLParagraphElement>("connectionSubtitle"),
   connectionForm: byId<HTMLDivElement>("connectionForm"),
   manualToggle: byId<HTMLButtonElement>("manualToggle"),
   portSelectShell: byId<HTMLDivElement>("portSelectShell"),
@@ -127,6 +148,12 @@ const ui = {
   consoleScroll: byId<HTMLDivElement>("consoleScroll"),
   log: byId<HTMLDivElement>("log"),
   emptyState: byId<HTMLDivElement>("emptyState"),
+  emptyTitle: byId<HTMLHeadingElement>("emptyTitle"),
+  emptyBody: byId<HTMLParagraphElement>("emptyBody"),
+  emptyStep1: byId<HTMLSpanElement>("emptyStep1"),
+  emptyStep2: byId<HTMLSpanElement>("emptyStep2"),
+  emptyStep3: byId<HTMLSpanElement>("emptyStep3"),
+  footerLocal: byId<HTMLSpanElement>("footerLocal"),
   pausedOverlay: byId<HTMLDivElement>("pausedOverlay"),
   pausedBytes: byId<HTMLElement>("pausedBytes"),
   rxBytes: byId<HTMLElement>("rxBytes"),
@@ -150,6 +177,7 @@ const ui = {
 function init(): void {
   applyStaticTranslations();
   updateLanguageSwitch();
+  setProtocol("serial", false);
   onLanguageChange(() => {
     updateLanguageSwitch();
     void syncBackendLanguage();
@@ -174,7 +202,7 @@ function init(): void {
 
 async function syncBackendLanguage(): Promise<void> {
   try {
-    await SerialService.SetLanguage(getLanguage());
+    await Promise.all([SerialService.SetLanguage(getLanguage()), NetworkService.SetLanguage(getLanguage())]);
   } catch {
     // Keep the backend language if the runtime is still starting.
   }
@@ -204,12 +232,32 @@ function renderLocalizedUI(): void {
   syncPauseOverlay();
   updateConnectionUI();
   renderPortDetail();
+  updateProtocolUI();
   updateLineCount();
 }
 
 function bindEvents(): void {
   ui.refreshBtn.addEventListener("click", () => {
     void refreshPorts(true);
+  });
+  ui.protocolSwitch.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-protocol]");
+    if (!button) {
+      return;
+    }
+    const protocol = button.dataset.protocol;
+    if (protocol === "serial" || protocol === "tcp" || protocol === "udp" || protocol === "websocket") {
+      setProtocol(protocol);
+    }
+  });
+  ui.netMode.addEventListener("change", () => {
+    onNetRoleChange();
+  });
+  ui.netAddress.addEventListener("input", () => {
+    updateNetDetail();
+  });
+  ui.netLocalPort.addEventListener("input", () => {
+    updateNetDetail();
   });
   ui.langSwitch.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-lang]");
@@ -312,6 +360,129 @@ function bindEvents(): void {
       void pollStatus();
     }
   });
+}
+
+function protocolLabel(protocol: Protocol): string {
+  switch (protocol) {
+    case "tcp":
+      return t("protocol.tcp");
+    case "udp":
+      return t("protocol.udp");
+    case "websocket":
+      return t("protocol.websocket");
+    default:
+      return t("protocol.serial");
+  }
+}
+
+function netRoleLabel(role: NetRole): string {
+  return role === "server" ? t("net.server") : t("net.client");
+}
+
+function defaultNetAddress(protocol: NetProtocol, role: NetRole): string {
+  if (protocol === "udp") {
+    return "";
+  }
+  if (protocol === "websocket") {
+    return role === "server" ? "ws://0.0.0.0:9000/ws" : "ws://127.0.0.1:9000/ws";
+  }
+  return role === "server" ? "0.0.0.0:9000" : "127.0.0.1:9000";
+}
+
+function netAddressMeta(): { label: string; hint: string; placeholder: string } {
+  if (state.protocol === "udp") {
+    return { label: t("label.netTarget"), hint: t("hint.udpTarget"), placeholder: t("placeholder.netUdp") };
+  }
+  if (state.protocol === "websocket") {
+    return { label: t("label.netAddress"), hint: t("hint.wsAddress"), placeholder: t("placeholder.netWs") };
+  }
+  return {
+    label: state.netRole === "server" ? t("label.netListen") : t("label.netAddress"),
+    hint: t("hint.tcpAddress"),
+    placeholder: state.netRole === "server" ? t("placeholder.netServer") : t("placeholder.netClient"),
+  };
+}
+
+function setProtocol(next: Protocol, initialize = false): void {
+  if (!initialize && (state.connected || state.connecting)) {
+    return;
+  }
+  if (next === state.protocol && !initialize) {
+    updateProtocolUI();
+    return;
+  }
+  if (state.protocol !== "serial") {
+    state.netAddresses[state.protocol] = ui.netAddress.value;
+  }
+  state.protocol = next;
+  if (next !== "serial") {
+    const saved = state.netAddresses[next];
+    ui.netAddress.value = saved || defaultNetAddress(next, state.netRole);
+    if (!ui.netLocalPort.value.trim()) {
+      ui.netLocalPort.value = "9000";
+    }
+  }
+  updateProtocolUI();
+  updateConnectionUI();
+}
+
+function onNetRoleChange(): void {
+  if (state.connected || state.connecting) {
+    ui.netMode.value = state.netRole;
+    return;
+  }
+  state.netRole = ui.netMode.value === "server" ? "server" : "client";
+  if (state.protocol !== "serial" && state.protocol !== "udp") {
+    const address = defaultNetAddress(state.protocol, state.netRole);
+    ui.netAddress.value = address;
+    state.netAddresses[state.protocol] = address;
+  }
+  updateProtocolUI();
+  updateConnectionUI();
+}
+
+function updateProtocolUI(): void {
+  const serial = state.protocol === "serial";
+  ui.serialFields.hidden = !serial;
+  ui.netFields.hidden = serial;
+  ui.refreshBtn.hidden = !serial;
+  ui.netModeField.hidden = state.protocol === "udp";
+  ui.netLocalPortField.hidden = state.protocol !== "udp";
+  ui.connectionSubtitle.textContent = serial ? t("panel.connectionSubtitle") : t("panel.netSubtitle");
+  for (const button of Array.from(ui.protocolSwitch.querySelectorAll<HTMLButtonElement>("button[data-protocol]"))) {
+    const active = button.dataset.protocol === state.protocol;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  const meta = netAddressMeta();
+  ui.netAddressLabel.textContent = meta.label;
+  ui.netAddressHint.textContent = meta.hint;
+  ui.netAddress.placeholder = meta.placeholder;
+  ui.netMode.value = state.netRole;
+  ui.emptyTitle.textContent = serial ? t("empty.title") : t("empty.netTitle");
+  ui.emptyBody.textContent = serial ? t("empty.body") : t("empty.netBody");
+  ui.emptyStep1.textContent = serial ? t("empty.step1") : t("empty.netStep1");
+  ui.emptyStep2.textContent = serial ? t("empty.step2") : t("empty.netStep2");
+  ui.emptyStep3.textContent = serial ? t("empty.step3") : t("empty.netStep3");
+  ui.footerLocal.textContent = serial ? t("footer.local") : t("footer.network");
+  updateNetDetail();
+}
+
+function updateNetDetail(): void {
+  if (state.protocol === "serial") {
+    ui.netDetail.replaceChildren();
+    return;
+  }
+  const title = document.createElement("div");
+  title.className = "port-detail-title";
+  const subtitle = document.createElement("div");
+  subtitle.className = "port-detail-sub";
+  const role = state.protocol === "udp" ? "" : netRoleLabel(state.netRole);
+  title.textContent = role ? `${protocolLabel(state.protocol)} · ${role}` : protocolLabel(state.protocol);
+  const address = ui.netAddress.value.trim();
+  const local = state.protocol === "udp" ? `${t("label.localPort")} ${ui.netLocalPort.value.trim() || "0"}` : "";
+  subtitle.textContent = [address || t("net.noAddress"), local].filter(Boolean).join(" · ");
+  ui.netDetail.replaceChildren(title, subtitle);
 }
 
 async function loadInitialStatus(): Promise<void> {
@@ -503,6 +674,10 @@ async function connect(): Promise<void> {
   if (state.connected || state.connecting) {
     return;
   }
+  if (state.protocol !== "serial") {
+    await connectNetwork();
+    return;
+  }
   clearError();
   const port = currentPortName();
   if (!port) {
@@ -549,11 +724,60 @@ async function connect(): Promise<void> {
   }
 }
 
+async function connectNetwork(): Promise<void> {
+  if (state.connected || state.connecting) {
+    return;
+  }
+  clearError();
+  const address = ui.netAddress.value.trim();
+  if (!address && state.protocol !== "udp") {
+    showError(t("error.netAddress"));
+    ui.netAddress.focus();
+    return;
+  }
+  const localPort = state.protocol === "udp" ? Number(ui.netLocalPort.value) : 0;
+  if (state.protocol === "udp" && (!Number.isInteger(localPort) || localPort < 0 || localPort > 65535)) {
+    showError(t("error.localPort"));
+    ui.netLocalPort.focus();
+    return;
+  }
+  const config: NetworkConfig = {
+    protocol: state.protocol,
+    role: state.netRole,
+    address,
+    localPort,
+  };
+  state.connecting = true;
+  updateConnectionUI();
+  try {
+    const status = await NetworkService.Open(config);
+    if (!status.connected) {
+      throw new Error(t("error.openFailed"));
+    }
+    applyNetworkStatus(status);
+    toast(t("toast.connected", { port: status.remoteAddr || status.localAddr || address }), "success");
+  } catch (error) {
+    const message = errorMessage(error);
+    state.connecting = false;
+    state.connected = false;
+    updateConnectionUI();
+    showError(message);
+    toast(message, "error");
+  } finally {
+    state.connecting = false;
+    updateConnectionUI();
+  }
+}
+
 async function disconnect(): Promise<void> {
   stopRepeat();
   let failed = false;
   try {
-    await SerialService.ClosePort();
+    if (state.protocol === "serial") {
+      await SerialService.ClosePort();
+    } else {
+      await NetworkService.Close();
+    }
   } catch (error) {
     failed = true;
     showError(errorMessage(error));
@@ -608,6 +832,44 @@ function applyStatus(status: SerialStatus, message?: string): void {
   }
 }
 
+function applyNetworkStatus(status: NetworkStatus, message?: string): void {
+  const wasConnected = state.connected;
+  const previousConnectedAt = state.connectedAtMs;
+  state.netStatus = status;
+  if (status.connected) {
+    const newSession = !wasConnected || previousConnectedAt !== status.connectedAt;
+    state.connected = true;
+    state.connecting = false;
+    state.status = null;
+    state.connectedAtMs = status.connectedAt || Date.now();
+    if (newSession) {
+      state.rxTotal = status.rxBytes;
+      state.txTotal = status.txBytes;
+      state.rateLastRx = status.rxBytes;
+      state.rateLastAt = Date.now();
+      state.rxRate = 0;
+      state.paused = false;
+      discardPending();
+    } else {
+      state.rxTotal = Math.max(state.rxTotal, status.rxBytes);
+      state.txTotal = Math.max(state.txTotal, status.txBytes);
+    }
+    updateConnectionUI();
+    updateStatsDom();
+    startPolling();
+    if (message) {
+      showError(message);
+      toast(message, "error");
+    }
+    return;
+  }
+  applyDisconnectedState();
+  if (message) {
+    showError(message);
+    toast(message, "error");
+  }
+}
+
 function applyDisconnectedState(): void {
   if (state.paused) {
     state.paused = false;
@@ -632,32 +894,52 @@ function applyDisconnectedState(): void {
 function updateConnectionUI(): void {
   const connected = state.connected;
   const busy = connected || state.connecting;
+  const serial = state.protocol === "serial";
   ui.statusPill.classList.toggle("is-connected", connected);
   if (state.connecting) {
     ui.statusText.textContent = t("status.connecting");
     ui.statusMeta.textContent = t("status.opening");
-  } else if (connected) {
+  } else if (connected && serial) {
     const port = state.status?.port || currentPortName() || t("label.port");
     ui.statusText.textContent = t("status.connected", { port });
     const status = state.status;
     ui.statusMeta.textContent = status ? `${status.baudRate} · ${frameLabel(status.dataBits, status.parity, status.stopBits)}` : t("status.metaConnected");
+  } else if (connected) {
+    const status = state.netStatus;
+    if (status?.role === "server" || state.protocol === "udp") {
+      ui.statusText.textContent = t("status.listening", { addr: status?.localAddr || ui.netAddress.value.trim() });
+    } else {
+      ui.statusText.textContent = t("status.connected", { port: status?.remoteAddr || status?.localAddr || ui.netAddress.value.trim() });
+    }
+    const peers = status?.peers ?? 0;
+    const peerLabel = peers > 1 ? t("net.peers", { count: peers }) : peers === 1 ? t("net.peersOne", { count: 1 }) : "";
+    ui.statusMeta.textContent = [protocolLabel(state.protocol), state.protocol === "udp" ? "" : netRoleLabel(state.netRole), peerLabel].filter(Boolean).join(" · ");
   } else {
     ui.statusText.textContent = t("status.disconnected");
-    ui.statusMeta.textContent = t("status.metaIdle");
+    ui.statusMeta.textContent = serial ? t("status.metaIdle") : t("status.metaNetIdle");
   }
   ui.connectBtn.textContent = connected ? t("action.disconnect") : state.connecting ? t("action.connecting") : t("action.connect");
   ui.connectBtn.classList.toggle("is-connected", connected);
   ui.connectBtn.disabled = state.connecting;
-  ui.connectHint.textContent = connected ? t("hint.connected") : t("hint.connect");
+  ui.connectHint.textContent = connected ? (serial ? t("hint.connected") : t("hint.connectedNet")) : serial ? t("hint.connect") : t("hint.connectNet");
+  ui.connectionSubtitle.textContent = serial ? t("panel.connectionSubtitle") : t("panel.netSubtitle");
   ui.manualToggle.textContent = state.manual ? t("action.manualList") : t("action.manualInput");
   ui.portSelect.disabled = busy || state.ports.length === 0;
   ui.manualPort.disabled = busy;
   ui.manualToggle.disabled = busy;
   ui.refreshBtn.disabled = busy || portsLoading;
+  ui.refreshBtn.hidden = !serial;
   ui.baudRate.disabled = busy;
   ui.dataBits.disabled = busy;
   ui.parity.disabled = busy;
   ui.stopBits.disabled = busy;
+  ui.netMode.disabled = busy || state.protocol === "udp";
+  ui.netAddress.disabled = busy;
+  ui.netLocalPort.disabled = busy || state.protocol !== "udp";
+  ui.protocolSwitch.classList.toggle("is-disabled", busy);
+  for (const button of Array.from(ui.protocolSwitch.querySelectorAll<HTMLButtonElement>("button[data-protocol]"))) {
+    button.disabled = busy;
+  }
   ui.repeatToggle.disabled = !connected;
   ui.repeatInterval.disabled = !connected;
   ui.pauseBtn.disabled = !connected;
@@ -797,9 +1079,13 @@ async function pollStatus(): Promise<void> {
   }
   pollInFlight = true;
   try {
-    const status = await SerialService.GetStatus();
+    const status = state.protocol === "serial" ? await SerialService.GetStatus() : await NetworkService.GetStatus();
     if (state.connected) {
-      applyStatus(status);
+      if (state.protocol === "serial") {
+        applyStatus(status as SerialStatus);
+      } else {
+        applyNetworkStatus(status as NetworkStatus);
+      }
     }
   } catch {
     // Ignore transient status errors; the state event carries fatal errors.
@@ -847,8 +1133,8 @@ function discardPending(): void {
   syncPauseOverlay();
 }
 
-function queuePaused(bytes: Uint8Array, time: number): void {
-  pendingChunks.push({ dir: "rx", bytes, time });
+function queuePaused(bytes: Uint8Array, time: number, peer = ""): void {
+  pendingChunks.push({ dir: "rx", bytes, time, peer });
   pendingBytes += bytes.length;
   while (pendingBytes > MAX_PENDING_BYTES && pendingChunks.length > 1) {
     const dropped = pendingChunks.shift();
@@ -870,7 +1156,7 @@ function flushPending(): void {
   pendingChunks = [];
   pendingBytes = 0;
   for (const chunk of batch) {
-    appendLogEntry(chunk.dir, chunk.bytes, chunk.time);
+    appendLogEntry(chunk.dir, chunk.bytes, chunk.time, chunk.peer);
   }
   updateLineCount();
   updateEmptyState();
@@ -878,11 +1164,11 @@ function flushPending(): void {
   syncPauseOverlay();
 }
 
-function queueIncoming(dir: Direction, bytes: Uint8Array, time: number): void {
+function queueIncoming(dir: Direction, bytes: Uint8Array, time: number, peer = ""): void {
   if (bytes.length === 0) {
     return;
   }
-  incoming.push({ dir, bytes, time });
+  incoming.push({ dir, bytes, time, peer });
   if (flushScheduled) {
     return;
   }
@@ -905,7 +1191,7 @@ function flushIncoming(): void {
       queuePaused(chunk.bytes, chunk.time);
       continue;
     }
-    appendLogEntry(chunk.dir, chunk.bytes, chunk.time);
+    appendLogEntry(chunk.dir, chunk.bytes, chunk.time, chunk.peer);
     appended = true;
   }
   if (appended) {
@@ -917,12 +1203,12 @@ function flushIncoming(): void {
   syncPauseOverlay();
 }
 
-function appendLogEntry(dir: Direction, bytes: Uint8Array, time: number): void {
+function appendLogEntry(dir: Direction, bytes: Uint8Array, time: number, peer = ""): void {
   if (bytes.length === 0) {
     return;
   }
   const last = entries[entries.length - 1];
-  const canMerge = state.view === "text" && !!last && last.dir === dir && Math.abs(time - last.updatedAt) <= TEXT_MERGE_GAP_MS;
+  const canMerge = state.view === "text" && !!last && last.dir === dir && last.peer === peer && Math.abs(time - last.updatedAt) <= TEXT_MERGE_GAP_MS;
   if (last && canMerge) {
     last.chunks.push(bytes);
     last.length += bytes.length;
@@ -956,6 +1242,7 @@ function appendLogEntry(dir: Direction, bytes: Uint8Array, time: number): void {
   const entry: LogEntry = {
     dir,
     time,
+    peer,
     chunks: [bytes],
     length: bytes.length,
     offset: nextOffset,
@@ -1004,12 +1291,17 @@ function createTextEntry(entry: LogEntry): HTMLElement {
     wrap.append(spanNode("event-meta", formatTimestamp(entry.time)));
   }
   const tag = spanNode(`event-tag ${entry.dir}`, entry.dir.toUpperCase());
+  if (entry.peer) {
+    wrap.append(tag, spanNode("event-peer", entry.peer));
+  } else {
+    wrap.append(tag);
+  }
   const body = document.createElement("span");
   body.className = `seg ${entry.dir}`;
   const textNode = document.createTextNode(entry.text);
   body.append(textNode);
   entry.textNode = textNode;
-  wrap.append(tag, body);
+  wrap.append(body);
   return wrap;
 }
 
@@ -1355,7 +1647,8 @@ async function writePayload(bytes: Uint8Array): Promise<boolean> {
   state.sending = true;
   refreshSendState();
   try {
-    const written = await SerialService.SendBase64(bytesToBase64(bytes));
+    const payload = bytesToBase64(bytes);
+    const written = state.protocol === "serial" ? await SerialService.SendBase64(payload) : await NetworkService.SendBase64(payload, state.sendMode === "hex");
     if (!Number.isFinite(written) || written <= 0) {
       throw new Error(t("error.noBytes"));
     }
@@ -1363,6 +1656,7 @@ async function writePayload(bytes: Uint8Array): Promise<boolean> {
     state.txTotal += sent.length;
     queueIncoming("tx", sent, Date.now());
     updateStatsDom();
+    clearError();
     return true;
   } catch (error) {
     const message = t("error.sendFailed", { error: errorMessage(error) });
@@ -1448,15 +1742,16 @@ function buildExportContent(): string {
   for (const entry of entries) {
     const stamp = formatTimestamp(entry.time);
     const tag = entry.dir.toUpperCase();
+    const peer = entry.peer ? ` ${entry.peer}` : "";
     if (state.view === "hex") {
       const bytes = concatChunks(entry.chunks);
       for (let row = 0; row < bytes.length; row += 16) {
         const part = bytes.subarray(row, row + 16);
-        lines.push(`${stamp} ${tag} ${formatOffset(entry.offset + row)}  ${hexOf(part)}  ${asciiOf(part)}`);
+        lines.push(`${stamp} ${tag}${peer} ${formatOffset(entry.offset + row)}  ${hexOf(part)}  ${asciiOf(part)}`);
       }
     } else {
       const normalized = entry.text.split("\r\n").join("\n").split("\r").join("\n");
-      lines.push(`${stamp} ${tag} ${normalized}`);
+      lines.push(`${stamp} ${tag}${peer} ${normalized}`);
     }
   }
   return `${lines.join("\r\n")}\r\n`;
@@ -1613,10 +1908,29 @@ function bindBackendEvents(): void {
   });
   Events.On(SerialState, (event) => {
     const payload = event.data as SerialStateEvent;
-    if (!payload || !payload.status) {
+    if (!payload || !payload.status || state.protocol !== "serial") {
       return;
     }
     applyStatus(payload.status, payload.error || undefined);
+  });
+  Events.On(NetData, (event) => {
+    const payload = event.data as NetworkDataEvent;
+    if (!payload || !payload.data || state.protocol === "serial") {
+      return;
+    }
+    const bytes = base64ToBytes(payload.data);
+    if (bytes.length === 0) {
+      return;
+    }
+    state.rxTotal += bytes.length;
+    queueIncoming("rx", bytes, payload.timestamp || Date.now(), payload.peer || "");
+  });
+  Events.On(NetState, (event) => {
+    const payload = event.data as NetworkStateEvent;
+    if (!payload || !payload.status || state.protocol === "serial") {
+      return;
+    }
+    applyNetworkStatus(payload.status, payload.error || undefined);
   });
 }
 

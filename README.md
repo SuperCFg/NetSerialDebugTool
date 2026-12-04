@@ -1,8 +1,8 @@
-# SerialKit — Serial Debugger
+# SerialKit — Serial & Network Debugger
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-SerialKit is a serial-port debugging and data-monitoring tool built with **Go + Wails 3**. The UI runs in a native window backed by WebView2 on Windows (WebKit on Linux/macOS), and the frontend assets are embedded in the binary. The Windows build is a single portable `.exe`.
+SerialKit is a serial-port and network debugging tool built with **Go + Wails 3**. It supports serial ports plus TCP, UDP, and WebSocket endpoints in one native window; frontend assets are embedded in the binary, and the Windows build is a single portable `.exe`.
 
 ![SerialKit connected in English](docs/screenshots/serialkit-en-connected.png)
 
@@ -10,6 +10,8 @@ SerialKit is a serial-port debugging and data-monitoring tool built with **Go + 
 
 - Enumerates serial ports automatically with device description, VID/PID, and serial number; manual port entry is also supported.
 - Configurable baud rate, data bits, parity, and stop bits.
+- **Network debugging:** TCP client/server, UDP, and WebSocket client/server. TCP servers broadcast to every connected client; UDP can send to a fixed target or only listen.
+- **Unified receive/send workflow:** timestamps, text/HEX views, pause, auto-scroll, repeat sending, and log export work the same way for serial and network sessions.
 - Text and HEX receive views with timestamps, auto-scroll, pause, and clear.
 - Text and HEX send modes with no / CR / LF / CRLF line endings.
 - Repeat sending, DTR/RTS line control, and CTS/DSR/DCD/RI status.
@@ -25,6 +27,10 @@ SerialKit is a serial-port debugging and data-monitoring tool built with **Go + 
 ![English connected](docs/screenshots/serialkit-en-connected.png)
 
 ![English idle](docs/screenshots/serialkit-en-idle.png)
+
+### Network debugging
+
+![English TCP session](docs/screenshots/serialkit-network-en.png)
 
 ### 简体中文
 
@@ -101,7 +107,8 @@ Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc 
 
 ```text
 ├── main.go                  application entry, window and service registration
-├── serialservice.go         port enumeration, open/close, I/O, log export
+├── serialservice.go         serial enumeration, open/close, I/O, log export
+├── networkservice.go        TCP/UDP/WebSocket transports and sessions
 ├── serialports_windows.go   Windows registry port discovery
 ├── build.sh                 build and portable package script
 ├── publish.sh               tag-based release script
@@ -117,4 +124,4 @@ Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc 
 
 ## Notes
 
-Close other programs that use the same serial port before connecting. Some development boards require the correct DTR/RTS levels before they send data. Receiving data requires an attached device or a loopback adapter; without one, the monitor stays in its waiting state.
+Close other programs that use the same serial port before connecting. Some development boards require the correct DTR/RTS levels before they send data. Receiving data requires an attached device or a loopback adapter; without one, the monitor stays in its waiting state. For network sessions, make sure the target port is reachable and allowed by the firewall. TCP and WebSocket servers listen on the address you enter (use `0.0.0.0` to accept LAN clients); WebSocket servers use the path from the URL, for example `/ws`.

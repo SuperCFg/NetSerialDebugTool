@@ -9,6 +9,16 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "net:data".
+ */
+export const NetData = "net:data";
+
+/**
+ * Name of the custom event "net:state".
+ */
+export const NetState = "net:state";
+
+/**
  * Name of the custom event "serial:data".
  */
 export const SerialData = "serial:data";
