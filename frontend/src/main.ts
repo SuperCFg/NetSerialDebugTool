@@ -41,17 +41,43 @@ interface PayloadResult {
   error: string | null;
 }
 
+interface PersistedSettings {
+  protocol: Protocol;
+  port: string;
+  manual: boolean;
+  manualPort: string;
+  baudRate: string;
+  dataBits: string;
+  parity: string;
+  stopBits: string;
+  netRole: NetRole;
+  netAddresses: Record<NetProtocol, string>;
+  netLocalPort: string;
+  view: LogView;
+  sendMode: SendMode;
+  timestamps: boolean;
+  autoScroll: boolean;
+  lineEnding: string;
+  repeatInterval: string;
+  dtr: boolean;
+  rts: boolean;
+}
+
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_LOG_ENTRIES = 6000;
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 const TEXT_MERGE_GAP_MS = 180;
 const STATUS_POLL_MS = 800;
 const TOAST_MS = 3200;
+const SETTINGS_KEY = "serialkit.settings.v1";
+const SEND_HISTORY_KEY = "serialkit.sendHistory.v1";
+const MAX_SEND_HISTORY = 30;
 
 const state = {
   connected: false,
   connecting: false,
   manual: false,
+  preferredPort: "",
   ports: [] as PortInfo[],
   view: "text" as LogView,
   sendMode: "text" as SendMode,
@@ -89,6 +115,11 @@ let pollInFlight = false;
 let repeatTimer: number | null = null;
 let sessionTimer: number | null = null;
 let toastTimer: number | null = null;
+let settingsReady = false;
+let settingsTimer: number | null = null;
+let sendHistory: string[] = loadSendHistory();
+let sendHistoryIndex = -1;
+let sendHistoryDraft = "";
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -174,10 +205,202 @@ const ui = {
   toastMessage: byId<HTMLSpanElement>("toastMessage"),
 };
 
+function loadPersistedSettings(): Partial<PersistedSettings> | null {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Partial<PersistedSettings>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function textOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function boolOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function applyPersistedSettings(saved: Partial<PersistedSettings>): void {
+  if (saved.protocol === "serial" || saved.protocol === "tcp" || saved.protocol === "udp" || saved.protocol === "websocket") {
+    state.protocol = saved.protocol;
+  }
+  if (saved.netRole === "client" || saved.netRole === "server") {
+    state.netRole = saved.netRole;
+  }
+  state.manual = boolOr(saved.manual, false);
+  state.view = saved.view === "hex" ? "hex" : "text";
+  state.sendMode = saved.sendMode === "hex" ? "hex" : "text";
+  state.timestamps = boolOr(saved.timestamps, state.timestamps);
+  state.autoScroll = boolOr(saved.autoScroll, state.autoScroll);
+  state.dtr = boolOr(saved.dtr, state.dtr);
+  state.rts = boolOr(saved.rts, state.rts);
+  state.preferredPort = textOr(saved.port, "");
+  const addresses = saved.netAddresses;
+  state.netAddresses = {
+    tcp: textOr(addresses?.tcp, ""),
+    udp: textOr(addresses?.udp, ""),
+    websocket: textOr(addresses?.websocket, ""),
+  };
+  if (saved.baudRate) {
+    ui.baudRate.value = saved.baudRate;
+  }
+  if (saved.dataBits) {
+    ui.dataBits.value = saved.dataBits;
+  }
+  if (saved.parity) {
+    ui.parity.value = saved.parity;
+  }
+  if (saved.stopBits) {
+    ui.stopBits.value = saved.stopBits;
+  }
+  if (saved.lineEnding) {
+    ui.lineEnding.value = saved.lineEnding;
+  }
+  if (saved.repeatInterval) {
+    ui.repeatInterval.value = saved.repeatInterval;
+  }
+  if (saved.manualPort) {
+    ui.manualPort.value = saved.manualPort;
+  }
+  if (saved.netLocalPort) {
+    ui.netLocalPort.value = saved.netLocalPort;
+  }
+  ui.netMode.value = state.netRole;
+  ui.manualPort.hidden = !state.manual;
+  ui.portSelectShell.hidden = state.manual;
+  ui.manualToggle.textContent = state.manual ? t("action.manualList") : t("action.manualInput");
+  if (state.protocol !== "serial") {
+    ui.netAddress.value = state.netAddresses[state.protocol] || defaultNetAddress(state.protocol, state.netRole);
+    if (!ui.netLocalPort.value.trim()) {
+      ui.netLocalPort.value = "9000";
+    }
+  }
+  setProtocol(state.protocol, false);
+}
+
+function collectSettings(): PersistedSettings {
+  if (state.protocol !== "serial") {
+    state.netAddresses[state.protocol] = ui.netAddress.value;
+  }
+  return {
+    protocol: state.protocol,
+    port: state.preferredPort || ui.portSelect.value,
+    manual: state.manual,
+    manualPort: ui.manualPort.value,
+    baudRate: ui.baudRate.value,
+    dataBits: ui.dataBits.value,
+    parity: ui.parity.value,
+    stopBits: ui.stopBits.value,
+    netRole: state.netRole,
+    netAddresses: { ...state.netAddresses },
+    netLocalPort: ui.netLocalPort.value,
+    view: state.view,
+    sendMode: state.sendMode,
+    timestamps: state.timestamps,
+    autoScroll: state.autoScroll,
+    lineEnding: ui.lineEnding.value,
+    repeatInterval: ui.repeatInterval.value,
+    dtr: state.dtr,
+    rts: state.rts,
+  };
+}
+
+function saveSettingsNow(): void {
+  if (!settingsReady) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(collectSettings()));
+  } catch {
+    // Storage can be unavailable; the session still works.
+  }
+}
+
+function scheduleSaveSettings(): void {
+  if (!settingsReady) {
+    return;
+  }
+  if (settingsTimer !== null) {
+    window.clearTimeout(settingsTimer);
+  }
+  settingsTimer = window.setTimeout(() => {
+    settingsTimer = null;
+    saveSettingsNow();
+  }, 250);
+}
+
+function loadSendHistory(): string[] {
+  try {
+    const raw = window.localStorage.getItem(SEND_HISTORY_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, MAX_SEND_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+function saveSendHistory(): void {
+  try {
+    window.localStorage.setItem(SEND_HISTORY_KEY, JSON.stringify(sendHistory));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function recordSendHistory(value: string): void {
+  if (!value.trim()) {
+    return;
+  }
+  sendHistory = [value, ...sendHistory.filter((item) => item !== value)].slice(0, MAX_SEND_HISTORY);
+  saveSendHistory();
+  sendHistoryIndex = -1;
+  sendHistoryDraft = ui.sendInput.value;
+}
+
+function cycleSendHistory(direction: 1 | -1): void {
+  if (sendHistory.length === 0) {
+    return;
+  }
+  if (sendHistoryIndex === -1) {
+    sendHistoryDraft = ui.sendInput.value;
+  }
+  let next = sendHistoryIndex;
+  if (direction === 1) {
+    next = Math.min(sendHistory.length - 1, sendHistoryIndex + 1);
+  } else {
+    next = Math.max(-1, sendHistoryIndex - 1);
+  }
+  if (next === sendHistoryIndex) {
+    return;
+  }
+  sendHistoryIndex = next;
+  const value = next === -1 ? sendHistoryDraft : sendHistory[next];
+  ui.sendInput.value = value;
+  ui.sendInput.setSelectionRange(value.length, value.length);
+  refreshSendState();
+}
+
 function init(): void {
   applyStaticTranslations();
   updateLanguageSwitch();
-  setProtocol("serial", false);
+  const savedSettings = loadPersistedSettings();
+  if (savedSettings) {
+    applyPersistedSettings(savedSettings);
+  } else {
+    setProtocol("serial", false);
+  }
   onLanguageChange(() => {
     updateLanguageSwitch();
     void syncBackendLanguage();
@@ -196,6 +419,8 @@ function init(): void {
   updateLineCount();
   updateEmptyState();
   bindEvents();
+  settingsReady = true;
+  window.addEventListener("beforeunload", saveSettingsNow);
   startSessionTimer();
   void bootstrapBackend();
 }
@@ -248,16 +473,20 @@ function bindEvents(): void {
     const protocol = button.dataset.protocol;
     if (protocol === "serial" || protocol === "tcp" || protocol === "udp" || protocol === "websocket") {
       setProtocol(protocol);
+      scheduleSaveSettings();
     }
   });
   ui.netMode.addEventListener("change", () => {
     onNetRoleChange();
+    scheduleSaveSettings();
   });
   ui.netAddress.addEventListener("input", () => {
     updateNetDetail();
+    scheduleSaveSettings();
   });
   ui.netLocalPort.addEventListener("input", () => {
     updateNetDetail();
+    scheduleSaveSettings();
   });
   ui.langSwitch.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-lang]");
@@ -270,8 +499,17 @@ function bindEvents(): void {
     }
   });
   ui.manualToggle.addEventListener("click", toggleManual);
-  ui.manualPort.addEventListener("input", renderPortDetail);
-  ui.portSelect.addEventListener("change", renderPortDetail);
+  ui.manualPort.addEventListener("input", () => {
+    renderPortDetail();
+    scheduleSaveSettings();
+  });
+  ui.portSelect.addEventListener("change", () => {
+    state.preferredPort = ui.portSelect.value;
+    renderPortDetail();
+    scheduleSaveSettings();
+  });
+  ui.connectionForm.addEventListener("input", scheduleSaveSettings);
+  ui.connectionForm.addEventListener("change", scheduleSaveSettings);
   ui.connectBtn.addEventListener("click", () => {
     void toggleConnection();
   });
@@ -322,7 +560,10 @@ function bindEvents(): void {
   ui.exportBtn.addEventListener("click", () => {
     void exportLog();
   });
-  ui.lineEnding.addEventListener("change", refreshSendState);
+  ui.lineEnding.addEventListener("change", () => {
+    refreshSendState();
+    scheduleSaveSettings();
+  });
   ui.repeatToggle.addEventListener("change", () => {
     if (ui.repeatToggle.checked) {
       startRepeat();
@@ -333,11 +574,16 @@ function bindEvents(): void {
   ui.repeatInterval.addEventListener("change", () => {
     const value = repeatIntervalMs();
     ui.repeatInterval.value = String(value);
+    scheduleSaveSettings();
     if (state.repeatRunning) {
       scheduleRepeat();
     }
   });
-  ui.sendInput.addEventListener("input", refreshSendState);
+  ui.sendInput.addEventListener("input", () => {
+    sendHistoryIndex = -1;
+    sendHistoryDraft = ui.sendInput.value;
+    refreshSendState();
+  });
   ui.sendInput.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -345,6 +591,11 @@ function bindEvents(): void {
         stopRepeat();
       }
       void sendOnce();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      cycleSendHistory(event.key === "ArrowUp" ? 1 : -1);
     }
   });
   ui.sendBtn.addEventListener("click", () => {
@@ -424,6 +675,7 @@ function setProtocol(next: Protocol, initialize = false): void {
   }
   updateProtocolUI();
   updateConnectionUI();
+  scheduleSaveSettings();
 }
 
 function onNetRoleChange(): void {
@@ -552,11 +804,14 @@ function fillPortOptions(): void {
   ui.portSelect.replaceChildren(fragment);
   if (state.ports.some((port) => port.name === previous)) {
     ui.portSelect.value = previous;
+  } else if (state.preferredPort && state.ports.some((port) => port.name === state.preferredPort)) {
+    ui.portSelect.value = state.preferredPort;
   } else {
     const preferred = state.ports.find((port) => port.isUsb) ?? state.ports[0];
     ui.portSelect.value = preferred.name;
   }
   ui.portSelect.disabled = false;
+  state.preferredPort = ui.portSelect.value;
   renderPortDetail();
 }
 
@@ -653,6 +908,7 @@ function toggleManual(): void {
   }
   renderPortDetail();
   updateConnectionUI();
+  scheduleSaveSettings();
 }
 
 function currentPortName(): string {
@@ -1011,6 +1267,7 @@ async function toggleLine(signal: "dtr" | "rts"): Promise<void> {
       }
     }
     updateSignalToggle(signal, next);
+    scheduleSaveSettings();
   } catch (error) {
     showError(errorMessage(error));
   } finally {
@@ -1381,12 +1638,14 @@ function setView(view: LogView): void {
   state.view = view;
   syncViewUI();
   renderLog();
+  scheduleSaveSettings();
 }
 
 function toggleTimestamp(): void {
   state.timestamps = !state.timestamps;
   updateTimestampButton();
   renderLog();
+  scheduleSaveSettings();
 }
 
 function updateTimestampButton(): void {
@@ -1403,6 +1662,7 @@ function toggleAutoScroll(): void {
   if (state.autoScroll) {
     followOutput();
   }
+  scheduleSaveSettings();
 }
 
 function updateAutoScrollButton(): void {
@@ -1503,6 +1763,7 @@ function setSendMode(mode: SendMode): void {
   }
   state.sendMode = mode;
   syncSendModeUI();
+  scheduleSaveSettings();
 }
 
 function refreshSendState(): void {
@@ -1637,7 +1898,10 @@ async function sendOnce(): Promise<void> {
   if (!payload.bytes || payload.bytes.length === 0) {
     return;
   }
-  await writePayload(payload.bytes);
+  const ok = await writePayload(payload.bytes);
+  if (ok) {
+    recordSendHistory(ui.sendInput.value);
+  }
 }
 
 async function writePayload(bytes: Uint8Array): Promise<boolean> {

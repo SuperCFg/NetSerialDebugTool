@@ -18,6 +18,8 @@ SerialKit is a serial-port and network debugging tool built with **Go + Wails 3*
 - RX/TX byte counters, receive rate, and session time.
 - Export received logs as `.txt` / `.log` (UTF-8).
 - Chinese/English UI switch in the header; the choice is remembered and the native window title follows it. On first launch the UI follows the system language (`zh-*` → Chinese, otherwise English).
+- Remembers the last protocol, port or network target, serial parameters, receive view, send mode, line ending, and display toggles across launches.
+- Send history keeps the last 30 successful messages locally; press `Ctrl+↑` / `Ctrl+↓` in the send box to recall them.
 - All serial data stays on the local machine.
 
 ## Screenshots
