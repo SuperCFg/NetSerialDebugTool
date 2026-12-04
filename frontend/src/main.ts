@@ -329,7 +329,8 @@ function fillPortOptions(): void {
   if (state.ports.some((port) => port.name === previous)) {
     ui.portSelect.value = previous;
   } else {
-    ui.portSelect.value = state.ports[0].name;
+    const preferred = state.ports.find((port) => port.isUsb) ?? state.ports[0];
+    ui.portSelect.value = preferred.name;
   }
   ui.portSelect.disabled = false;
   renderPortDetail();
@@ -1059,19 +1060,14 @@ function updateLineCount(): void {
       count += Math.ceil(entry.length / 16);
     }
   } else {
-    let any = false;
-    let newlines = 0;
-    let lastText = "";
     for (const entry of entries) {
-      newlines += entry.newlines;
-      if (entry.chars > 0) {
-        any = true;
-        lastText = entry.text;
+      if (entry.chars === 0) {
+        continue;
       }
-    }
-    if (any) {
-      const endsWithNewline = lastText.endsWith("\n");
-      count = newlines + (endsWithNewline ? 0 : 1);
+      count += 1 + entry.newlines;
+      if (entry.text.endsWith("\n")) {
+        count -= 1;
+      }
     }
   }
   ui.lineCount.textContent = `${count} 行`;

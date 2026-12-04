@@ -104,50 +104,66 @@ func (s *SerialService) attach(app *application.App) {
 
 // ListPorts enumerates the serial ports, including USB metadata when available.
 func (s *SerialService) ListPorts() ([]PortInfo, error) {
-	details, err := enumerator.GetDetailedPortsList()
-	if err == nil {
-		ports := make([]PortInfo, 0, len(details))
-		seen := make(map[string]bool, len(details))
-		for _, d := range details {
-			if d == nil || strings.TrimSpace(d.Name) == "" || seen[d.Name] {
-				continue
-			}
-			seen[d.Name] = true
-			description := strings.TrimSpace(d.Product)
-			if description == "" {
-				if d.IsUSB {
-					description = "USB 串口设备"
-				} else {
-					description = "串口设备"
-				}
-			}
-			ports = append(ports, PortInfo{
-				Name:         d.Name,
-				Description:  description,
-				IsUSB:        d.IsUSB,
-				VID:          strings.ToUpper(d.VID),
-				PID:          strings.ToUpper(d.PID),
-				SerialNumber: d.SerialNumber,
-				Manufacturer: d.Manufacturer,
-			})
-		}
-		sortPorts(ports)
-		return ports, nil
+	// Ports visible to the Setup API carry USB metadata; SERIALCOMM also sees
+	// drivers the Setup API misses (CH340 clones, virtual ports). Merge both.
+	details, detailsErr := enumerator.GetDetailedPortsList()
+	names, namesErr := serial.GetPortsList()
+	registryNames := platformSerialPortNames()
+	if detailsErr != nil && namesErr != nil && len(registryNames) == 0 {
+		return []PortInfo{}, errors.New("枚举串口失败：" + friendlySerialError(detailsErr))
 	}
 
-	// Some virtual drivers are invisible to the setup API but present in SERIALCOMM.
-	names, fallbackErr := serial.GetPortsList()
-	if fallbackErr != nil {
-		return []PortInfo{}, errors.New("枚举串口失败：" + friendlySerialError(err))
-	}
-	ports := make([]PortInfo, 0, len(names))
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
+	ports := make([]PortInfo, 0, len(details)+len(names)+len(registryNames))
+	seen := make(map[string]bool, len(details)+len(names))
+	for _, d := range details {
+		if d == nil || strings.TrimSpace(d.Name) == "" {
 			continue
 		}
-		seen[name] = true
+		key := strings.ToUpper(strings.TrimSpace(d.Name))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		description := strings.TrimSpace(d.Product)
+		if description == "" {
+			if d.IsUSB {
+				description = "USB 串口设备"
+			} else {
+				description = "串口设备"
+			}
+		}
+		ports = append(ports, PortInfo{
+			Name:         d.Name,
+			Description:  description,
+			IsUSB:        d.IsUSB,
+			VID:          strings.ToUpper(d.VID),
+			PID:          strings.ToUpper(d.PID),
+			SerialNumber: d.SerialNumber,
+			Manufacturer: d.Manufacturer,
+		})
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		key := strings.ToUpper(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		ports = append(ports, PortInfo{Name: name, Description: "串口设备"})
+	}
+	for _, name := range registryNames {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		key := strings.ToUpper(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		ports = append(ports, PortInfo{Name: name, Description: "串口设备"})
 	}
 	sortPorts(ports)
@@ -343,16 +359,16 @@ func (s *SerialService) GetStatus() SerialStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := SerialStatus{
-		Connected:   s.connected,
-		Port:        s.cfg.Port,
-		BaudRate:    s.cfg.BaudRate,
-		DataBits:    s.cfg.DataBits,
-		Parity:      s.cfg.Parity,
-		StopBits:    s.cfg.StopBits,
-		RxBytes:     s.rxBytes,
-		TxBytes:     s.txBytes,
-		DTR:         s.dtr,
-		RTS:         s.rts,
+		Connected: s.connected,
+		Port:      s.cfg.Port,
+		BaudRate:  s.cfg.BaudRate,
+		DataBits:  s.cfg.DataBits,
+		Parity:    s.cfg.Parity,
+		StopBits:  s.cfg.StopBits,
+		RxBytes:   s.rxBytes,
+		TxBytes:   s.txBytes,
+		DTR:       s.dtr,
+		RTS:       s.rts,
 	}
 	if s.connected && s.port != nil {
 		status.ConnectedAt = s.connectedAt.UnixMilli()
