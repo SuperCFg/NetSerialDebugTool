@@ -112,6 +112,37 @@ input, textarea, .log { -webkit-user-select: text; user-select: text; }
 .header-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 .header-version { color: var(--muted); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.02em; }
 
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #f1f5fb;
+}
+
+.lang-switch button {
+  height: 24px;
+  min-width: 30px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.lang-switch button:hover { color: var(--text); }
+
+.lang-switch button.active {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
 /* ---------- Layout ---------- */
 
 .workspace {

@@ -57,6 +57,13 @@ export function SendBase64(payload: string): $CancellablePromise<number> {
 }
 
 /**
+ * SetLanguage controls the language used for backend errors and dialogs.
+ */
+export function SetLanguage(language: string): $CancellablePromise<void> {
+    return $Call.ByID(404024993, language);
+}
+
+/**
  * SetLine changes DTR or RTS, remembering the level for the next connection.
  */
 export function SetLine(signal: string, enabled: boolean): $CancellablePromise<void> {

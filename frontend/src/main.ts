@@ -1,5 +1,6 @@
 import "./style.css";
-import { Events } from "@wailsio/runtime";
+import { applyStaticTranslations, byteLabel, countLabel, getLanguage, onLanguageChange, setLanguage, t } from "./i18n";
+import { Events, Window } from "@wailsio/runtime";
 import { SerialService } from "../bindings/serialkit";
 import type { PortInfo, SerialConfig, SerialDataEvent, SerialStateEvent, SerialStatus } from "../bindings/serialkit";
 import { SerialData, SerialState } from "../bindings/events";
@@ -91,6 +92,7 @@ function byId<T extends HTMLElement>(id: string): T {
 const ui = {
   statusPill: byId<HTMLDivElement>("statusPill"),
   statusText: byId<HTMLSpanElement>("statusText"),
+  langSwitch: byId<HTMLDivElement>("langSwitch"),
   statusMeta: byId<HTMLDivElement>("statusMeta"),
   refreshBtn: byId<HTMLButtonElement>("refreshBtn"),
   errorBanner: byId<HTMLDivElement>("errorBanner"),
@@ -146,6 +148,13 @@ const ui = {
 };
 
 function init(): void {
+  applyStaticTranslations();
+  updateLanguageSwitch();
+  onLanguageChange(() => {
+    updateLanguageSwitch();
+    void syncBackendLanguage();
+    renderLocalizedUI();
+  });
   syncViewUI();
   syncSendModeUI();
   updateTimestampButton();
@@ -160,13 +169,57 @@ function init(): void {
   updateEmptyState();
   bindEvents();
   startSessionTimer();
-  void refreshPorts(false);
-  void loadInitialStatus();
+  void bootstrapBackend();
+}
+
+async function syncBackendLanguage(): Promise<void> {
+  try {
+    await SerialService.SetLanguage(getLanguage());
+  } catch {
+    // Keep the backend language if the runtime is still starting.
+  }
+}
+
+async function bootstrapBackend(): Promise<void> {
+  await syncBackendLanguage();
+  await Promise.all([refreshPorts(false), loadInitialStatus()]);
+}
+
+function updateLanguageSwitch(): void {
+  for (const button of Array.from(ui.langSwitch.querySelectorAll<HTMLButtonElement>("button[data-lang]"))) {
+    const active = button.dataset.lang === getLanguage();
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  void Window.SetTitle(t("app.title")).catch(() => undefined);
+}
+
+function renderLocalizedUI(): void {
+  syncViewUI();
+  syncSendModeUI();
+  updateTimestampButton();
+  updateAutoScrollButton();
+  updatePauseButton();
+  syncLiveBadge();
+  syncPauseOverlay();
+  updateConnectionUI();
+  renderPortDetail();
+  updateLineCount();
 }
 
 function bindEvents(): void {
   ui.refreshBtn.addEventListener("click", () => {
     void refreshPorts(true);
+  });
+  ui.langSwitch.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-lang]");
+    if (!button) {
+      return;
+    }
+    const language = button.dataset.lang;
+    if (language === "zh" || language === "en") {
+      setLanguage(language);
+    }
   });
   ui.manualToggle.addEventListener("click", toggleManual);
   ui.manualPort.addEventListener("input", renderPortDetail);
@@ -290,16 +343,16 @@ async function refreshPorts(notify: boolean): Promise<void> {
     fillPortOptions();
     if (notify) {
       if (state.ports.length > 0) {
-        toast(`发现 ${state.ports.length} 个串口`, "success");
+        toast(t("toast.portsFound", { count: state.ports.length }), "success");
       } else {
-        toast("未发现可用串口", "info");
+        toast(t("toast.noPorts"), "info");
       }
     }
   } catch (error) {
     state.ports = [];
     fillPortOptions();
     if (!state.connected) {
-      showError(`刷新串口列表失败：${errorMessage(error)}`);
+      showError(t("error.refreshPorts", { error: errorMessage(error) }));
     }
   } finally {
     portsLoading = false;
@@ -311,7 +364,7 @@ async function refreshPorts(notify: boolean): Promise<void> {
 function fillPortOptions(): void {
   const previous = ui.portSelect.value;
   if (state.ports.length === 0) {
-    const option = new Option("未发现串口设备", "");
+    const option = new Option(t("port.noDeviceOption"), "");
     option.disabled = true;
     ui.portSelect.replaceChildren(option);
     ui.portSelect.value = "";
@@ -321,8 +374,8 @@ function fillPortOptions(): void {
   }
   const fragment = document.createDocumentFragment();
   for (const port of state.ports) {
-    const option = new Option(`${port.name}  ${port.description}`.trim(), port.name);
-    option.title = port.description || port.name;
+    const option = new Option(`${port.name}  ${portDescription(port)}`.trim(), port.name);
+    option.title = portDescription(port) || port.name;
     fragment.append(option);
   }
   ui.portSelect.replaceChildren(fragment);
@@ -347,22 +400,22 @@ function renderPortDetail(): void {
 
   if (state.manual) {
     const value = ui.manualPort.value.trim();
-    title.textContent = "手动端口";
-    subtitle.textContent = value || "输入端口名称，如 COM3";
+    title.textContent = t("port.manualTitle");
+    subtitle.textContent = value || t("port.manualPlaceholder");
     ui.portDetail.append(title, subtitle);
     return;
   }
 
   const selected = state.ports.find((port) => port.name === ui.portSelect.value);
   if (!selected) {
-    title.textContent = state.ports.length === 0 ? "未发现串口" : "未选择串口";
-    subtitle.textContent = state.ports.length === 0 ? "检查设备连接，或切换手动输入" : "从列表中选择一个串口";
+    title.textContent = state.ports.length === 0 ? t("port.noPortsTitle") : t("port.noSelectionTitle");
+    subtitle.textContent = state.ports.length === 0 ? t("port.noPortsSubtitle") : t("port.noSelectionSubtitle");
     ui.portDetail.append(title, subtitle);
     return;
   }
 
-  title.textContent = `${selected.name} · ${selected.description || "串口设备"}`;
-  subtitle.textContent = selected.manufacturer || (selected.isUsb ? "USB 串口设备" : "串口设备");
+  title.textContent = `${selected.name} · ${portDescription(selected)}`;
+  subtitle.textContent = selected.manufacturer || (selected.isUsb ? t("port.usbFallback") : t("port.deviceFallback"));
   if (selected.isUsb) {
     tags.append(portTag("USB", "tag usb"));
   }
@@ -388,6 +441,17 @@ function renderPortDetail(): void {
   }
 }
 
+function portDescription(port: PortInfo): string {
+  const description = (port.description || "").trim();
+  if (description === "USB 串口设备" || description === "USB serial device") {
+    return t("port.usbFallback");
+  }
+  if (!description || description === "串口设备" || description === "Serial port") {
+    return port.isUsb ? t("port.usbFallback") : t("port.deviceFallback");
+  }
+  return description;
+}
+
 function portTag(text: string, className = "tag"): HTMLSpanElement {
   const tag = document.createElement("span");
   tag.className = className;
@@ -402,7 +466,7 @@ function toggleManual(): void {
   state.manual = !state.manual;
   ui.portSelectShell.hidden = state.manual;
   ui.manualPort.hidden = !state.manual;
-  ui.manualToggle.textContent = state.manual ? "从列表选择" : "手动输入";
+  ui.manualToggle.textContent = state.manual ? t("action.manualList") : t("action.manualInput");
   if (state.manual) {
     if (!ui.manualPort.value.trim()) {
       const current = ui.portSelect.value.trim();
@@ -442,18 +506,18 @@ async function connect(): Promise<void> {
   clearError();
   const port = currentPortName();
   if (!port) {
-    showError(state.manual ? "请输入串口名称" : "请选择串口");
+    showError(state.manual ? t("error.enterPort") : t("error.selectPort"));
     return;
   }
   const baudRate = Number(ui.baudRate.value);
   if (!Number.isInteger(baudRate) || baudRate < 1 || baudRate > 12000000) {
-    showError("请输入有效波特率（1–12000000 的整数）");
+    showError(t("error.baud"));
     ui.baudRate.focus();
     return;
   }
   const dataBits = Number(ui.dataBits.value);
   if (!Number.isInteger(dataBits) || dataBits < 5 || dataBits > 8) {
-    showError("请选择有效数据位（5–8）");
+    showError(t("error.dataBits"));
     return;
   }
   const config: SerialConfig = {
@@ -468,10 +532,10 @@ async function connect(): Promise<void> {
   try {
     const status = await SerialService.OpenPort(config);
     if (!status.connected) {
-      throw new Error("串口未能打开，请检查设备是否被占用");
+      throw new Error(t("error.openFailed"));
     }
     applyStatus(status);
-    toast(`已连接 ${status.port}`, "success");
+    toast(t("toast.connected", { port: status.port }), "success");
   } catch (error) {
     const message = errorMessage(error);
     state.connecting = false;
@@ -496,7 +560,7 @@ async function disconnect(): Promise<void> {
   }
   applyDisconnectedState();
   if (!failed) {
-    toast("已断开连接", "info");
+    toast(t("toast.disconnected"), "info");
   }
 }
 
@@ -570,21 +634,22 @@ function updateConnectionUI(): void {
   const busy = connected || state.connecting;
   ui.statusPill.classList.toggle("is-connected", connected);
   if (state.connecting) {
-    ui.statusText.textContent = "正在连接";
-    ui.statusMeta.textContent = "正在打开串口…";
+    ui.statusText.textContent = t("status.connecting");
+    ui.statusMeta.textContent = t("status.opening");
   } else if (connected) {
-    const port = state.status?.port || currentPortName() || "串口";
-    ui.statusText.textContent = `已连接 ${port}`;
+    const port = state.status?.port || currentPortName() || t("label.port");
+    ui.statusText.textContent = t("status.connected", { port });
     const status = state.status;
-    ui.statusMeta.textContent = status ? `${status.baudRate} · ${frameLabel(status.dataBits, status.parity, status.stopBits)}` : "串口已连接";
+    ui.statusMeta.textContent = status ? `${status.baudRate} · ${frameLabel(status.dataBits, status.parity, status.stopBits)}` : t("status.metaConnected");
   } else {
-    ui.statusText.textContent = "未连接";
-    ui.statusMeta.textContent = "选择串口开始调试";
+    ui.statusText.textContent = t("status.disconnected");
+    ui.statusMeta.textContent = t("status.metaIdle");
   }
-  ui.connectBtn.textContent = connected ? "断开连接" : state.connecting ? "连接中…" : "连接串口";
+  ui.connectBtn.textContent = connected ? t("action.disconnect") : state.connecting ? t("action.connecting") : t("action.connect");
   ui.connectBtn.classList.toggle("is-connected", connected);
   ui.connectBtn.disabled = state.connecting;
-  ui.connectHint.textContent = connected ? "数据在本地处理，断开后停止接收" : "连接前请关闭其他串口工具";
+  ui.connectHint.textContent = connected ? t("hint.connected") : t("hint.connect");
+  ui.manualToggle.textContent = state.manual ? t("action.manualList") : t("action.manualInput");
   ui.portSelect.disabled = busy || state.ports.length === 0;
   ui.manualPort.disabled = busy;
   ui.manualToggle.disabled = busy;
@@ -676,7 +741,7 @@ function syncLiveBadge(): void {
   const paused = state.connected && state.paused;
   ui.liveBadge.classList.toggle("is-live", live);
   ui.liveBadge.classList.toggle("is-paused", paused);
-  ui.liveText.textContent = state.connected ? (state.paused ? "已暂停" : "实时接收") : "待连接";
+  ui.liveText.textContent = state.connected ? (state.paused ? t("live.paused") : t("live.live")) : t("live.waiting");
 }
 
 function syncPauseOverlay(): void {
@@ -686,7 +751,7 @@ function syncPauseOverlay(): void {
 
 function updatePauseButton(): void {
   ui.pauseBtn.setAttribute("aria-pressed", String(state.paused));
-  const label = state.paused ? "继续接收" : "暂停接收";
+  const label = state.paused ? t("action.resume") : t("action.pause");
   ui.pauseBtn.title = label;
   ui.pauseBtn.setAttribute("aria-label", label);
   const pauseIcon = ui.pauseBtn.querySelector<SVGElement>(".icon-pause");
@@ -1033,7 +1098,7 @@ function toggleTimestamp(): void {
 }
 
 function updateTimestampButton(): void {
-  const label = state.timestamps ? "隐藏时间戳" : "显示时间戳";
+  const label = state.timestamps ? t("title.showTimestamps") : t("title.hideTimestamps");
   ui.timestampBtn.classList.toggle("is-on", state.timestamps);
   ui.timestampBtn.setAttribute("aria-pressed", String(state.timestamps));
   ui.timestampBtn.title = label;
@@ -1070,7 +1135,7 @@ function updateLineCount(): void {
       }
     }
   }
-  ui.lineCount.textContent = `${count} 行`;
+  ui.lineCount.textContent = countLabel(count);
 }
 
 function updateEmptyState(): void {
@@ -1112,10 +1177,10 @@ function buildPayload(): PayloadResult {
       return { bytes: new Uint8Array(0), error: null };
     }
     if (!/^[0-9a-fA-F]+$/.test(compact)) {
-      return { bytes: null, error: "包含非十六进制字符" };
+      return { bytes: null, error: t("error.hexChars") };
     }
     if (compact.length % 2 !== 0) {
-      return { bytes: null, error: "十六进制字符个数需为偶数" };
+      return { bytes: null, error: t("error.hexEven") };
     }
     const bytes = new Uint8Array(compact.length / 2);
     for (let index = 0; index < bytes.length; index += 1) {
@@ -1135,7 +1200,7 @@ function syncSendModeUI(): void {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   }
-  ui.sendInput.placeholder = state.sendMode === "hex" ? "输入十六进制，如 01 03 00 00 00 0A" : "输入要发送的文本，支持中文";
+  ui.sendInput.placeholder = state.sendMode === "hex" ? t("placeholder.sendHex") : t("placeholder.sendText");
   ui.sendEncoding.textContent = state.sendMode === "hex" ? "HEX" : "UTF-8";
   refreshSendState();
 }
@@ -1155,10 +1220,10 @@ function refreshSendState(): void {
   const count = bytes ? bytes.length : 0;
   ui.sendByteCount.title = payload.error ?? "";
   if (payload.error) {
-    ui.sendByteCount.textContent = "格式错误";
+    ui.sendByteCount.textContent = t("send.formatError");
     ui.sendByteCount.classList.add("is-error");
   } else {
-    ui.sendByteCount.textContent = `${count} 字节`;
+    ui.sendByteCount.textContent = byteLabel(count);
     ui.sendByteCount.classList.remove("is-error");
   }
   ui.lineEnding.disabled = !state.connected || state.sendMode === "hex";
@@ -1175,12 +1240,12 @@ function refreshSendState(): void {
 
 function updateSendButtonLabel(): void {
   if (state.repeatRunning) {
-    ui.sendBtnText.textContent = "停止";
+    ui.sendBtnText.textContent = t("action.stop");
     ui.sendBtn.classList.add("is-stop");
     return;
   }
   ui.sendBtn.classList.remove("is-stop");
-  ui.sendBtnText.textContent = state.sending ? "发送中…" : "发送";
+  ui.sendBtnText.textContent = state.sending ? t("send.sending") : t("action.send");
 }
 
 function repeatIntervalMs(): number {
@@ -1194,19 +1259,19 @@ function repeatIntervalMs(): number {
 function startRepeat(): void {
   if (!state.connected) {
     ui.repeatToggle.checked = false;
-    toast("请先连接串口", "info");
+    toast(t("toast.connectFirst"), "info");
     return;
   }
   const payload = buildPayload();
   if (payload.error) {
     ui.repeatToggle.checked = false;
-    showError(`发送内容无效：${payload.error}`);
-    toast("发送内容无效", "error");
+    showError(t("error.sendInvalid", { error: payload.error }));
+    toast(t("toast.sendInvalid"), "error");
     return;
   }
   if (!payload.bytes || payload.bytes.length === 0) {
     ui.repeatToggle.checked = false;
-    toast("请输入要循环发送的数据", "info");
+    toast(t("toast.repeatEmpty"), "info");
     return;
   }
   ui.repeatInterval.value = String(repeatIntervalMs());
@@ -1254,7 +1319,7 @@ async function repeatTick(): Promise<void> {
   const payload = buildPayload();
   if (payload.error || !payload.bytes || payload.bytes.length === 0) {
     stopRepeat();
-    toast("发送内容无效，已停止循环", "error");
+    toast(t("toast.repeatStopped"), "error");
     return;
   }
   const ok = await writePayload(payload.bytes);
@@ -1273,8 +1338,8 @@ async function sendOnce(): Promise<void> {
   }
   const payload = buildPayload();
   if (payload.error) {
-    showError(`发送内容无效：${payload.error}`);
-    toast("发送内容无效", "error");
+    showError(t("error.sendInvalid", { error: payload.error }));
+    toast(t("toast.sendInvalid"), "error");
     return;
   }
   if (!payload.bytes || payload.bytes.length === 0) {
@@ -1292,7 +1357,7 @@ async function writePayload(bytes: Uint8Array): Promise<boolean> {
   try {
     const written = await SerialService.SendBase64(bytesToBase64(bytes));
     if (!Number.isFinite(written) || written <= 0) {
-      throw new Error("串口未写入任何数据");
+      throw new Error(t("error.noBytes"));
     }
     const sent = written >= bytes.length ? bytes : bytes.subarray(0, written);
     state.txTotal += sent.length;
@@ -1300,9 +1365,9 @@ async function writePayload(bytes: Uint8Array): Promise<boolean> {
     updateStatsDom();
     return true;
   } catch (error) {
-    const message = `发送失败：${errorMessage(error)}`;
+    const message = t("error.sendFailed", { error: errorMessage(error) });
     showError(message);
-    toast("发送失败", "error");
+    toast(t("toast.sendFailed"), "error");
     return false;
   } finally {
     state.sending = false;
@@ -1349,35 +1414,36 @@ function clearLog(): void {
   updateLineCount();
   updateEmptyState();
   syncPauseOverlay();
-  toast("已清空接收记录", "success");
+  toast(t("toast.cleared"), "success");
 }
 
 async function exportLog(): Promise<void> {
   if (entries.length === 0) {
-    toast("暂无可导出的数据", "info");
+    toast(t("toast.noExport"), "info");
     return;
   }
   try {
     const path = await SerialService.SaveLog(`serial-log-${timestampForFile()}.txt`, buildExportContent());
     if (path) {
-      toast("日志已保存", "success");
+      toast(t("toast.saved"), "success");
     }
   } catch (error) {
-    showError(`保存日志失败：${errorMessage(error)}`);
-    toast("保存日志失败", "error");
+    showError(t("error.saveFailed", { error: errorMessage(error) }));
+    toast(t("toast.saveFailed"), "error");
   }
 }
 
 function buildExportContent(): string {
   const lines: string[] = [];
-  lines.push("串口调试助手 · 会话日志");
-  lines.push(`导出时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`);
+  const locale = getLanguage() === "zh" ? "zh-CN" : "en-US";
+  lines.push(t("log.title"));
+  lines.push(t("log.exportedAt", { date: new Date().toLocaleString(locale, { hour12: false }) }));
   const status = state.status;
   if (status) {
-    lines.push(`端口：${status.port}  ${status.baudRate} ${frameLabel(status.dataBits, status.parity, status.stopBits)}`);
+    lines.push(t("log.port", { port: status.port, frame: `${status.baudRate} ${frameLabel(status.dataBits, status.parity, status.stopBits)}` }));
   }
-  lines.push(`接收：${formatBytes(state.rxTotal)}  发送：${formatBytes(state.txTotal)}`);
-  lines.push(`显示格式：${state.view === "hex" ? "HEX" : "文本"}`);
+  lines.push(`${t("log.received", { value: formatBytes(state.rxTotal) })}  ${t("log.sent", { value: formatBytes(state.txTotal) })}`);
+  lines.push(t("log.format", { value: state.view === "hex" ? "HEX" : t("label.text") }));
   lines.push("");
   for (const entry of entries) {
     const stamp = formatTimestamp(entry.time);
@@ -1498,7 +1564,7 @@ function errorMessage(error: unknown): string {
       return record.message;
     }
   }
-  return "未知错误";
+  return t("error.unknown");
 }
 
 function showError(message: string): void {

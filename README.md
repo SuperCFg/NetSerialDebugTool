@@ -1,97 +1,120 @@
-# SerialKit 串口调试助手
+# SerialKit — Serial Debugger
 
-使用 **Go + Wails 3** 开发的串口调试与数据监视工具，可构建 Windows、Linux 和 macOS 版本。界面为原生窗口 + WebView2 / WebKit，前端资源已嵌入；Windows 版本编译后为单个 `.exe`。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-## 功能
+SerialKit is a serial-port debugging and data-monitoring tool built with **Go + Wails 3**. The UI runs in a native window backed by WebView2 on Windows (WebKit on Linux/macOS), and the frontend assets are embedded in the binary. The Windows build is a single portable `.exe`.
 
-- 自动枚举串口，显示设备描述、VID/PID、序列号；支持手动输入端口名
-- 波特率、数据位、校验位、停止位可配置
-- 文本 / HEX 两种接收显示，支持时间戳、自动滚动、暂停、清空
-- 文本 / HEX 发送，支持无 / CR / LF / CRLF 行尾
-- 循环发送、DTR/RTS 控制、CTS/DSR/DCD/RI 状态显示
-- RX/TX 字节数、接收速率、会话时间统计
-- 接收日志导出为 `.txt` / `.log`（UTF-8）
-- 所有数据在本机处理，不上传网络
+![SerialKit connected in English](docs/screenshots/serialkit-en-connected.png)
 
-## 直接运行
+## Features
 
-双击 `release/SerialKit-<版本>-win64/SerialKit.exe`。
+- Enumerates serial ports automatically with device description, VID/PID, and serial number; manual port entry is also supported.
+- Configurable baud rate, data bits, parity, and stop bits.
+- Text and HEX receive views with timestamps, auto-scroll, pause, and clear.
+- Text and HEX send modes with no / CR / LF / CRLF line endings.
+- Repeat sending, DTR/RTS line control, and CTS/DSR/DCD/RI status.
+- RX/TX byte counters, receive rate, and session time.
+- Export received logs as `.txt` / `.log` (UTF-8).
+- Chinese/English UI switch in the header; the choice is remembered and the native window title follows it. On first launch the UI follows the system language (`zh-*` → Chinese, otherwise English).
+- All serial data stays on the local machine.
 
-运行环境：Windows 10/11 64 位，以及 WebView2 Runtime（Win10/11 通常自带）。
+## Screenshots
 
-## 开发
+### English
+
+![English connected](docs/screenshots/serialkit-en-connected.png)
+
+![English idle](docs/screenshots/serialkit-en-idle.png)
+
+### 简体中文
+
+![中文界面（已连接）](docs/screenshots/serialkit-zh-connected.png)
+
+![中文界面（空闲）](docs/screenshots/serialkit-zh-idle.png)
+
+## Run on Windows
+
+Double-click `release/SerialKit-<version>-win64/SerialKit.exe`.
+
+Requirements: Windows 10/11 64-bit and the Microsoft Edge WebView2 Runtime (normally included with Windows 10/11).
+
+## Development
 
 ```bash
-# 安装前端依赖
+# install frontend dependencies
 cd frontend
 npm install
 
-# 开发模式（热重载）
+# run in development mode with hot reload
 cd ..
 wails3 dev
 ```
 
-## 构建与打包
+## Build and package
 
 ```bash
-# 构建 exe，并生成 release/ 下的便携目录、zip 和 sha256
+# build the exe and create the portable folder, zip, and sha256
 ./build.sh
 
-# 复用已有 bin/serialkit.exe，只重新打包
+# reuse an existing bin/serialkit.exe
 ./build.sh --skip-build
 
-# 只生成便携目录，不压缩
+# create the portable folder only, without the zip
 ./build.sh --no-zip
 ```
 
-构建产物：
+Outputs:
 
-- `release/SerialKit-<版本>-win64/SerialKit.exe`
-- `release/SerialKit-<版本>-win64.zip`
-- `release/SerialKit-<版本>-win64.zip.sha256`
+- `release/SerialKit-<version>-win64/SerialKit.exe`
+- `release/SerialKit-<version>-win64.zip`
+- `release/SerialKit-<version>-win64.zip.sha256`
 
-环境要求：Go 1.26+、Node.js 20+、Wails 3 CLI。版本号从 `build/config.yml` 的 `info.version` 读取。
+Requirements: Go 1.26+, Node.js 20+, and the Wails 3 CLI. The version comes from `build/config.yml` (`info.version`).
 
-## 跨平台发布（GitHub Actions）
+## Cross-platform release (GitHub Actions)
 
-工作流 `.github/workflows/release.yml` 在推送 `v*` 标签时构建 Windows x64、Linux x64 和 macOS universal 版本，并创建 GitHub Release。
+The workflow at `.github/workflows/release.yml` builds Windows x64, Linux x64, and macOS universal packages when a `v*` tag is pushed, then creates a GitHub Release.
 
 ```bash
-# 预览（不会创建/推送标签）
+# preview without creating or pushing a tag
 ./publish.sh --dry-run
 
-# 使用 build/config.yml 中的版本发布
+# publish using the version in build/config.yml
 ./publish.sh
 
-# 指定版本发布；构建时写入各平台版本信息
+# publish a specific version and write it into each platform's metadata
 ./publish.sh --version 1.0.1
 ```
 
-`publish.sh` 会检查当前分支（默认 `main`）和工作区，然后创建并推送 `v<版本>` 标签。版本号必须是 `X.Y.Z`。构建产物：
+`publish.sh` checks the current branch (default `main`) and worktree, then creates and pushes an annotated `v<version>` tag. The version must be `X.Y.Z`.
 
-- `SerialKit-<版本>-windows-x64.zip`
-- `SerialKit-<版本>-linux-x64.tar.gz`
-- `SerialKit-<版本>-macos-universal.zip`
-- 每个压缩包对应的 `.sha256`
+Artifacts:
 
-平台说明：Linux 需要 GTK 4 + WebKitGTK 6.0；macOS 版本为 ad-hoc 签名、未公证，首次打开需右键选择“打开”。详细说明见压缩包内 `README.txt`。
+- `SerialKit-<version>-windows-x64.zip`
+- `SerialKit-<version>-linux-x64.tar.gz`
+- `SerialKit-<version>-macos-universal.zip`
+- A matching `.sha256` for each archive
 
-## 目录结构
+Platform notes: Linux requires GTK 4 + WebKitGTK 6.0. The macOS build is ad-hoc signed and not notarized; on first launch, right-click the app and choose **Open**. See `README.txt` inside each archive for details.
+
+## Project layout
 
 ```text
-├── main.go                 应用入口、窗口和服务注册
-├── serialservice.go        串口枚举、打开/关闭、收发、日志导出
-├── build.sh                构建与便携包打包脚本
-├── publish.sh              发布脚本（推送标签触发 GitHub Actions）
-├── .github/workflows/      GitHub Actions 跨平台构建
-├── scripts/set-version.mjs 构建时写入版本号
-├── packaging/README*.txt   各平台压缩包内使用说明
-├── build/                  图标和各平台构建配置
-└── frontend/               TypeScript + Vite 界面
+├── main.go                  application entry, window and service registration
+├── serialservice.go         port enumeration, open/close, I/O, log export
+├── serialports_windows.go   Windows registry port discovery
+├── build.sh                 build and portable package script
+├── publish.sh               tag-based release script
+├── .github/workflows/       cross-platform GitHub Actions
+├── scripts/set-version.mjs  writes the version into platform metadata
+├── packaging/README*.txt    per-platform notes inside the archives
+├── docs/screenshots/        README screenshots
+├── build/                   icons and platform build configuration
+└── frontend/                TypeScript + Vite UI
     ├── index.html
-    └── src/                main.ts、style.css、tokens.css
+    └── src/                 main.ts, i18n.ts, style.css, tokens.css
 ```
 
-## 说明
+## Notes
 
-连接前请关闭其他占用同一串口的软件；部分开发板需要正确的 DTR/RTS 电平才能收到数据。接收数据需要外接设备或回环线，未接设备时监视器会保持等待状态。
+Close other programs that use the same serial port before connecting. Some development boards require the correct DTR/RTS levels before they send data. Receiving data requires an attached device or a loopback adapter; without one, the monitor stays in its waiting state.

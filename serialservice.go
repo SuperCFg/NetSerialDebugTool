@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -91,11 +92,45 @@ type SerialService struct {
 	rxBytes     int64
 	txBytes     int64
 	generation  uint64
+	language    atomic.Value
 	app         *application.App
 }
 
 func NewSerialService() *SerialService {
-	return &SerialService{dtr: true, rts: true}
+	s := &SerialService{dtr: true, rts: true}
+	s.language.Store("zh")
+	return s
+}
+
+// SetLanguage controls the language used for backend errors and dialogs.
+func (s *SerialService) SetLanguage(language string) {
+	normalized := strings.ToLower(strings.TrimSpace(language))
+	switch {
+	case strings.HasPrefix(normalized, "en"):
+		s.language.Store("en")
+	case strings.HasPrefix(normalized, "zh"):
+		s.language.Store("zh")
+	default:
+		s.language.Store("zh")
+	}
+}
+
+func (s *SerialService) currentLanguage() string {
+	if value, ok := s.language.Load().(string); ok && value == "en" {
+		return "en"
+	}
+	return "zh"
+}
+
+func (s *SerialService) localize(zh, en string) string {
+	if s.currentLanguage() == "en" {
+		return en
+	}
+	return zh
+}
+
+func (s *SerialService) errorf(zh, en string, args ...any) error {
+	return fmt.Errorf(s.localize(zh, en), args...)
 }
 
 func (s *SerialService) attach(app *application.App) {
@@ -110,7 +145,7 @@ func (s *SerialService) ListPorts() ([]PortInfo, error) {
 	names, namesErr := serial.GetPortsList()
 	registryNames := platformSerialPortNames()
 	if detailsErr != nil && namesErr != nil && len(registryNames) == 0 {
-		return []PortInfo{}, errors.New("枚举串口失败：" + friendlySerialError(detailsErr))
+		return []PortInfo{}, errors.New(s.friendlySerialError(detailsErr))
 	}
 
 	ports := make([]PortInfo, 0, len(details)+len(names)+len(registryNames))
@@ -199,19 +234,19 @@ func trailingPortNumber(name string) int {
 func (s *SerialService) OpenPort(cfg SerialConfig) (SerialStatus, error) {
 	cfg.Port = strings.TrimSpace(cfg.Port)
 	if cfg.Port == "" {
-		return SerialStatus{}, errors.New("请选择或输入串口")
+		return SerialStatus{}, s.errorf("请选择或输入串口", "Select or enter a serial port")
 	}
 	if cfg.BaudRate < 1 || cfg.BaudRate > 12000000 {
-		return SerialStatus{}, errors.New("波特率必须在 1 到 12000000 之间")
+		return SerialStatus{}, s.errorf("波特率必须在 1 到 12000000 之间", "Baud rate must be between 1 and 12000000")
 	}
 	if cfg.DataBits < 5 || cfg.DataBits > 8 {
-		return SerialStatus{}, errors.New("数据位必须是 5、6、7 或 8")
+		return SerialStatus{}, s.errorf("数据位必须是 5、6、7 或 8", "Data bits must be 5, 6, 7, or 8")
 	}
-	parity, parityName, err := parseParity(cfg.Parity)
+	parity, parityName, err := s.parseParity(cfg.Parity)
 	if err != nil {
 		return SerialStatus{}, err
 	}
-	stopBits, stopName, err := parseStopBits(cfg.StopBits)
+	stopBits, stopName, err := s.parseStopBits(cfg.StopBits)
 	if err != nil {
 		return SerialStatus{}, err
 	}
@@ -222,7 +257,7 @@ func (s *SerialService) OpenPort(cfg SerialConfig) (SerialStatus, error) {
 	if s.connected {
 		current := s.cfg.Port
 		s.mu.Unlock()
-		return SerialStatus{}, fmt.Errorf("已连接 %s，请先断开当前连接", current)
+		return SerialStatus{}, s.errorf("已连接 %s，请先断开当前连接", "Already connected to %s; disconnect first", current)
 	}
 	mode := &serial.Mode{
 		BaudRate:          cfg.BaudRate,
@@ -234,12 +269,12 @@ func (s *SerialService) OpenPort(cfg SerialConfig) (SerialStatus, error) {
 	port, openErr := serial.Open(cfg.Port, mode)
 	if openErr != nil {
 		s.mu.Unlock()
-		return SerialStatus{}, errors.New(friendlySerialError(openErr))
+		return SerialStatus{}, errors.New(s.friendlySerialError(openErr))
 	}
 	if err := port.SetReadTimeout(40 * time.Millisecond); err != nil {
 		_ = port.Close()
 		s.mu.Unlock()
-		return SerialStatus{}, errors.New("设置串口读取超时失败：" + friendlySerialError(err))
+		return SerialStatus{}, s.errorf("设置串口读取超时失败：%s", "Failed to set serial read timeout: %s", s.friendlySerialError(err))
 	}
 	_ = port.ResetInputBuffer()
 	s.port = port
@@ -277,7 +312,7 @@ func (s *SerialService) ClosePort() error {
 	}
 	s.emitState("")
 	if closeErr != nil {
-		return errors.New(friendlySerialError(closeErr))
+		return errors.New(s.friendlySerialError(closeErr))
 	}
 	return nil
 }
@@ -286,16 +321,16 @@ func (s *SerialService) ClosePort() error {
 func (s *SerialService) SendBase64(payload string) (int, error) {
 	raw, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
-		return 0, errors.New("发送数据格式无效")
+		return 0, s.errorf("发送数据格式无效", "Invalid send data")
 	}
 	if len(raw) == 0 {
-		return 0, errors.New("发送内容为空")
+		return 0, s.errorf("发送内容为空", "Nothing to send")
 	}
 
 	s.mu.Lock()
 	if !s.connected || s.port == nil {
 		s.mu.Unlock()
-		return 0, errors.New("串口尚未连接")
+		return 0, s.errorf("串口尚未连接", "Serial port is not connected")
 	}
 	port := s.port
 	s.mu.Unlock()
@@ -310,10 +345,10 @@ func (s *SerialService) SendBase64(payload string) (int, error) {
 			s.mu.Unlock()
 		}
 		if writeErr != nil {
-			return written, errors.New(friendlySerialError(writeErr))
+			return written, errors.New(s.friendlySerialError(writeErr))
 		}
 		if n == 0 {
-			return written, errors.New("串口写入失败")
+			return written, s.errorf("串口写入失败", "Serial write failed")
 		}
 	}
 	return written, nil
@@ -323,7 +358,7 @@ func (s *SerialService) SendBase64(payload string) (int, error) {
 func (s *SerialService) SetLine(signal string, enabled bool) error {
 	signal = strings.ToUpper(strings.TrimSpace(signal))
 	if signal != "DTR" && signal != "RTS" {
-		return fmt.Errorf("未知的线路信号 %q", signal)
+		return s.errorf("未知的线路信号 %q", "Unknown line signal %q", signal)
 	}
 
 	s.mu.Lock()
@@ -348,7 +383,7 @@ func (s *SerialService) SetLine(signal string, enabled bool) error {
 			} else {
 				s.dtr = old
 			}
-			return errors.New(friendlySerialError(err))
+			return errors.New(s.friendlySerialError(err))
 		}
 	}
 	return nil
@@ -385,18 +420,18 @@ func (s *SerialService) GetStatus() SerialStatus {
 // SaveLog asks for a destination and writes the exported log as UTF-8 with a BOM.
 func (s *SerialService) SaveLog(filename, content string) (string, error) {
 	if s.app == nil {
-		return "", errors.New("应用尚未就绪")
+		return "", s.errorf("应用尚未就绪", "Application is not ready")
 	}
 	filename = sanitizeLogFilename(filename)
 	path, err := s.app.Dialog.SaveFile().
-		AddFilter("文本日志 (*.txt)", "*.txt").
-		AddFilter("日志文件 (*.log)", "*.log").
+		AddFilter(s.localize("文本日志 (*.txt)", "Text log (*.txt)"), "*.txt").
+		AddFilter(s.localize("日志文件 (*.log)", "Log file (*.log)"), "*.log").
 		SetFilename(filename).
-		SetMessage("导出串口接收日志").
-		SetButtonText("保存").
+		SetMessage(s.localize("导出串口接收日志", "Export serial receive log")).
+		SetButtonText(s.localize("保存", "Save")).
 		PromptForSingleSelection()
 	if err != nil {
-		return "", errors.New("打开保存对话框失败：" + err.Error())
+		return "", s.errorf("打开保存对话框失败：%s", "Failed to open save dialog: %s", err.Error())
 	}
 	if strings.TrimSpace(path) == "" {
 		return "", nil
@@ -409,7 +444,7 @@ func (s *SerialService) SaveLog(filename, content string) (string, error) {
 		data = append([]byte{0xEF, 0xBB, 0xBF}, data...)
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return "", errors.New("写入日志失败：" + err.Error())
+		return "", s.errorf("写入日志失败：%s", "Failed to write log: %s", err.Error())
 	}
 	return path, nil
 }
@@ -455,7 +490,7 @@ func (s *SerialService) handleReadError(generation uint64, err error) {
 	if port != nil {
 		_ = port.Close()
 	}
-	s.emitState(friendlySerialError(err))
+	s.emitState(s.friendlySerialError(err))
 }
 
 func (s *SerialService) emit(name string, data any) {
@@ -472,7 +507,7 @@ func (s *SerialService) emitState(message string) {
 	s.app.Event.Emit(serialStateEvent, SerialStateEvent{Status: s.GetStatus(), Error: message})
 }
 
-func parseParity(value string) (serial.Parity, string, error) {
+func (s *SerialService) parseParity(value string) (serial.Parity, string, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "n", "none", "no":
 		return serial.NoParity, "none", nil
@@ -485,11 +520,11 @@ func parseParity(value string) (serial.Parity, string, error) {
 	case "s", "space":
 		return serial.SpaceParity, "space", nil
 	default:
-		return serial.NoParity, "", fmt.Errorf("不支持的校验方式 %q", value)
+		return serial.NoParity, "", s.errorf("不支持的校验方式 %q", "Unsupported parity %q", value)
 	}
 }
 
-func parseStopBits(value string) (serial.StopBits, string, error) {
+func (s *SerialService) parseStopBits(value string) (serial.StopBits, string, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "1", "one":
 		return serial.OneStopBit, "1", nil
@@ -498,11 +533,11 @@ func parseStopBits(value string) (serial.StopBits, string, error) {
 	case "2", "two":
 		return serial.TwoStopBits, "2", nil
 	default:
-		return serial.OneStopBit, "", fmt.Errorf("不支持的停止位 %q", value)
+		return serial.OneStopBit, "", s.errorf("不支持的停止位 %q", "Unsupported stop bits %q", value)
 	}
 }
 
-func friendlySerialError(err error) string {
+func (s *SerialService) friendlySerialError(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -510,25 +545,25 @@ func friendlySerialError(err error) string {
 	if errors.As(err, &portErr) {
 		switch portErr.Code() {
 		case serial.PortBusy:
-			return "串口被占用，可能正被其他程序使用"
+			return s.localize("串口被占用，可能正被其他程序使用", "Serial port is busy; it may be in use by another program")
 		case serial.PortNotFound:
-			return "串口不存在或已拔出"
+			return s.localize("串口不存在或已拔出", "Serial port not found or unplugged")
 		case serial.InvalidSerialPort:
-			return "所选设备不是有效的串口"
+			return s.localize("所选设备不是有效的串口", "The selected device is not a valid serial port")
 		case serial.PermissionDenied:
-			return "没有访问串口的权限"
+			return s.localize("没有访问串口的权限", "No permission to access the serial port")
 		case serial.InvalidSpeed:
-			return "当前设备不支持该波特率"
+			return s.localize("当前设备不支持该波特率", "The device does not support this baud rate")
 		case serial.InvalidDataBits:
-			return "当前设备不支持该数据位"
+			return s.localize("当前设备不支持该数据位", "The device does not support these data bits")
 		case serial.InvalidParity:
-			return "当前设备不支持该校验方式"
+			return s.localize("当前设备不支持该校验方式", "The device does not support this parity")
 		case serial.InvalidStopBits:
-			return "当前设备不支持该停止位"
+			return s.localize("当前设备不支持该停止位", "The device does not support these stop bits")
 		case serial.PortClosed:
-			return "串口已断开"
+			return s.localize("串口已断开", "Serial port disconnected")
 		case serial.ErrorEnumeratingPorts:
-			return "枚举串口失败"
+			return s.localize("枚举串口失败", "Failed to enumerate serial ports")
 		}
 	}
 	return err.Error()
