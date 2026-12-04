@@ -10,22 +10,31 @@ VERSION=""
 DRY_RUN=0
 ASSUME_YES=0
 ALLOW_DIRTY=0
+EXPLICIT_VERSION=0
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf '错误: %s\n' "$*" >&2; exit 1; }
+
+next_patch() {
+  local major minor patch
+  IFS=. read -r major minor patch <<< "$1"
+  printf '%s.%s.%s\n' "$major" "$minor" "$((patch + 1))"
+}
 
 usage() {
   cat <<'EOF'
 SerialKit 发布脚本
 
-从 build/config.yml 读取版本（或使用 --version 指定），创建并推送 v<版本>
-标签，触发 GitHub Actions 构建 Windows、Linux、macOS 安装包并创建 Release。
+默认取当前最高版本标签（或更高的 build/config.yml 版本）的补丁号 +1
+（例如 v1.0.1 -> 1.0.2），创建并推送 v<版本> 标签，触发 GitHub Actions
+构建 Windows、Linux、macOS 安装包并创建 Release。
+也可用 --version 指定具体版本。
 
 用法:
   ./publish.sh [选项]
 
 选项:
-  --version X.Y.Z   指定发布版本；默认读取 build/config.yml
+  --version X.Y.Z   指定发布版本；默认自动递增补丁号
   --branch NAME     要求当前分支（默认 main）
   --remote NAME     远端名（默认 origin）
   --allow-dirty     允许工作区有未提交的已跟踪改动（不会进入标签）
@@ -35,8 +44,8 @@ SerialKit 发布脚本
 
 示例:
   ./publish.sh --dry-run
-  ./publish.sh --version 1.0.1
   ./publish.sh --yes
+  ./publish.sh --version 2.0.0
 EOF
 }
 
@@ -45,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --version)
       [[ $# -ge 2 ]] || die "--version 需要参数"
       VERSION="$2"
+      EXPLICIT_VERSION=1
       shift 2
       ;;
     --branch)
@@ -89,12 +99,25 @@ VERSION="${VERSION#v}"
 [[ -n "$VERSION" ]] || die "无法从 build/config.yml 读取版本，请使用 --version"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号必须为 X.Y.Z: $VERSION"
 
-TAG="v$VERSION"
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 
 if [[ "$CURRENT_BRANCH" != "$BRANCH" ]]; then
   die "当前分支为 $CURRENT_BRANCH，发布需要 $BRANCH（或使用 --branch 指定）"
 fi
+
+git fetch "$REMOTE" --tags --force >/dev/null 2>&1 || die "无法从 $REMOTE 获取标签"
+
+if [[ $EXPLICIT_VERSION -eq 0 ]]; then
+  BASE_VERSION="$VERSION"
+  LATEST_TAG="$(git tag -l 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)"
+  if [[ -n "$LATEST_TAG" ]]; then
+    BASE_VERSION="$(printf '%s\n%s\n' "$VERSION" "$LATEST_TAG" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+  fi
+  VERSION="$(next_patch "$BASE_VERSION")"
+  printf '自动版本: %s -> %s（补丁号 +1）\n' "$BASE_VERSION" "$VERSION"
+fi
+
+TAG="v$VERSION"
 
 if [[ $ALLOW_DIRTY -eq 0 ]] && ! git diff-index --quiet HEAD --; then
   die "工作区有未提交的已跟踪改动，请先提交，或使用 --allow-dirty"
@@ -102,8 +125,6 @@ fi
 if [[ $ALLOW_DIRTY -eq 1 ]] && ! git diff-index --quiet HEAD --; then
   printf '警告: 工作区有未提交改动，它们不会进入 %s 标签。\n' "$TAG" >&2
 fi
-
-git fetch "$REMOTE" --tags --force >/dev/null 2>&1 || die "无法从 $REMOTE 获取标签"
 
 if git rev-parse --verify -q "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
   LOCAL_HEAD="$(git rev-parse HEAD)"

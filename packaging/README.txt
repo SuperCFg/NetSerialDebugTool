@@ -1,4 +1,4 @@
-SerialKit 串口与网络调试助手 1.0.0
+SerialKit 串口与网络调试助手
 ==============================
 
 Windows 串口与网络调试工具，支持串口、TCP、UDP 和 WebSocket，使用 Go + Wails 3 构建。
@@ -53,4 +53,4 @@ Windows 串口与网络调试工具，支持串口、TCP、UDP 和 WebSocket，�
   GitHub Actions 发布产物：Windows 安装器、Linux deb/rpm、macOS dmg
 
 版本
-  1.0.0  © 2026 SerialKit
+  以安装包文件名为准  © 2026 SerialKit

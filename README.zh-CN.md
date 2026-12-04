@@ -114,17 +114,17 @@ wails3 dev
 工作流 `.github/workflows/release.yml` 在推送 `v*` 标签时构建 Windows x64、Linux x64 和 macOS universal 版本，并创建 GitHub Release。
 
 ```bash
-# 预览（不会创建/推送标签）
+# 预览下一个补丁版本（v1.0.1 -> v1.0.2）
 ./publish.sh --dry-run
 
-# 使用 build/config.yml 中的版本发布
+# 发布：自动把补丁号 +1
 ./publish.sh
 
-# 指定版本发布；构建时写入各平台版本信息
-./publish.sh --version 1.0.1
+# 或指定明确版本
+./publish.sh --version 2.0.0
 ```
 
-`publish.sh` 会检查当前分支（默认 `main`）和工作区，然后创建并推送带注释的 `v<版本>` 标签。版本号必须是 `X.Y.Z`。
+`publish.sh` 会检查当前分支（默认 `main`）和工作区。默认取当前最高的 `vX.Y.Z` 标签（或更高的 `build/config.yml` 版本），把补丁号 +1，然后创建并推送带注释的标签；工作流会把标签版本写入各平台版本信息。可用 `--version` 覆盖。
 
 Release 附件是各平台安装包，不是源码包：
 

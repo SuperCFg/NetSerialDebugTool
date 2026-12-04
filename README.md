@@ -114,17 +114,17 @@ Requirements: Go 1.26+, Node.js 20+, and the Wails 3 CLI. The version comes from
 The workflow at `.github/workflows/release.yml` builds Windows x64, Linux x64, and macOS universal packages when a `v*` tag is pushed, then creates a GitHub Release.
 
 ```bash
-# preview without creating or pushing a tag
+# preview the next patch version (v1.0.1 -> v1.0.2)
 ./publish.sh --dry-run
 
-# publish using the version in build/config.yml
+# publish: automatically bumps the patch number
 ./publish.sh
 
-# publish a specific version and write it into each platform's metadata
-./publish.sh --version 1.0.1
+# or pin a specific version
+./publish.sh --version 2.0.0
 ```
 
-`publish.sh` checks the current branch (default `main`) and worktree, then creates and pushes an annotated `v<version>` tag. The version must be `X.Y.Z`.
+`publish.sh` checks the current branch (default `main`) and worktree. By default it takes the highest existing `vX.Y.Z` tag (or a higher `build/config.yml` version), adds one to the patch number, and creates and pushes an annotated tag. Use `--version` to override. The workflow writes the tag version into each platform's metadata.
 
 Release assets are native installers, not source archives:
 
