@@ -3,7 +3,7 @@
 #
 # The lines below are called `modelines`. See `:help modeline`
 
-name: "serialkit.exe"
+name: "serialkit"
 arch: ${GOARCH}
 platform: "linux"
 version: "1.0.0"
@@ -12,17 +12,17 @@ priority: "extra"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
 description: "Serial port debugging tool"
 vendor: "SerialKit"
-homepage: "https://wails.io"
+homepage: "https://github.com/SuperCFg/NetSerialDebugTool"
 license: "MIT"
 release: "1"
 
 contents:
-  - src: "./bin/serialkit.exe"
-    dst: "/usr/local/bin/serialkit.exe"
+  - src: "./bin/serialkit"
+    dst: "/usr/local/bin/serialkit"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/serialkit.exe.png"
-  - src: "./build/linux/serialkit.exe.desktop"
-    dst: "/usr/share/applications/serialkit.exe.desktop"
+    dst: "/usr/share/icons/hicolor/128x128/apps/serialkit.png"
+  - src: "./build/linux/serialkit.desktop"
+    dst: "/usr/share/applications/serialkit.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

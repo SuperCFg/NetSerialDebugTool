@@ -1,6 +1,6 @@
 # SerialKit 串口调试助手
 
-使用 **Go + Wails 3** 开发的 Windows 串口调试与数据监视工具。界面为原生窗口 + WebView2，程序编译后为单个 `.exe`，前端资源已嵌入。
+使用 **Go + Wails 3** 开发的串口调试与数据监视工具，可构建 Windows、Linux 和 macOS 版本。界面为原生窗口 + WebView2 / WebKit，前端资源已嵌入；Windows 版本编译后为单个 `.exe`。
 
 ## 功能
 
@@ -52,14 +52,41 @@ wails3 dev
 
 环境要求：Go 1.26+、Node.js 20+、Wails 3 CLI。版本号从 `build/config.yml` 的 `info.version` 读取。
 
+## 跨平台发布（GitHub Actions）
+
+工作流 `.github/workflows/release.yml` 在推送 `v*` 标签时构建 Windows x64、Linux x64 和 macOS universal 版本，并创建 GitHub Release。
+
+```bash
+# 预览（不会创建/推送标签）
+./publish.sh --dry-run
+
+# 使用 build/config.yml 中的版本发布
+./publish.sh
+
+# 指定版本发布；构建时写入各平台版本信息
+./publish.sh --version 1.0.1
+```
+
+`publish.sh` 会检查当前分支（默认 `main`）和工作区，然后创建并推送 `v<版本>` 标签。版本号必须是 `X.Y.Z`。构建产物：
+
+- `SerialKit-<版本>-windows-x64.zip`
+- `SerialKit-<版本>-linux-x64.tar.gz`
+- `SerialKit-<版本>-macos-universal.zip`
+- 每个压缩包对应的 `.sha256`
+
+平台说明：Linux 需要 GTK 4 + WebKitGTK 6.0；macOS 版本为 ad-hoc 签名、未公证，首次打开需右键选择“打开”。详细说明见压缩包内 `README.txt`。
+
 ## 目录结构
 
 ```text
 ├── main.go                 应用入口、窗口和服务注册
 ├── serialservice.go        串口枚举、打开/关闭、收发、日志导出
 ├── build.sh                构建与便携包打包脚本
-├── packaging/README.txt    便携包内使用说明
-├── build/                  图标、Windows 构建配置和资源
+├── publish.sh              发布脚本（推送标签触发 GitHub Actions）
+├── .github/workflows/      GitHub Actions 跨平台构建
+├── scripts/set-version.mjs 构建时写入版本号
+├── packaging/README*.txt   各平台压缩包内使用说明
+├── build/                  图标和各平台构建配置
 └── frontend/               TypeScript + Vite 界面
     ├── index.html
     └── src/                main.ts、style.css、tokens.css

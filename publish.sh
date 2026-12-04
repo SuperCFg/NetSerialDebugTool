@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+REMOTE="origin"
+BRANCH="main"
+VERSION=""
+DRY_RUN=0
+ASSUME_YES=0
+ALLOW_DIRTY=0
+
+log() { printf '==> %s\n' "$*"; }
+die() { printf '错误: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+SerialKit 发布脚本
+
+从 build/config.yml 读取版本（或使用 --version 指定），创建并推送 v<版本>
+标签，触发 GitHub Actions 构建 Windows、Linux、macOS 三个平台并创建 Release。
+
+用法:
+  ./publish.sh [选项]
+
+选项:
+  --version X.Y.Z   指定发布版本；默认读取 build/config.yml
+  --branch NAME     要求当前分支（默认 main）
+  --remote NAME     远端名（默认 origin）
+  --allow-dirty     允许工作区有未提交的已跟踪改动（不会进入标签）
+  --dry-run         只检查并打印命令，不创建/推送标签
+  --yes, -y         跳过确认
+  -h, --help        显示帮助
+
+示例:
+  ./publish.sh --dry-run
+  ./publish.sh --version 1.0.1
+  ./publish.sh --yes
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version)
+      [[ $# -ge 2 ]] || die "--version 需要参数"
+      VERSION="$2"
+      shift 2
+      ;;
+    --branch)
+      [[ $# -ge 2 ]] || die "--branch 需要参数"
+      BRANCH="$2"
+      shift 2
+      ;;
+    --remote)
+      [[ $# -ge 2 ]] || die "--remote 需要参数"
+      REMOTE="$2"
+      shift 2
+      ;;
+    --allow-dirty)
+      ALLOW_DIRTY=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --yes|-y)
+      ASSUME_YES=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      die "未知参数: $1（使用 --help 查看帮助）"
+      ;;
+  esac
+done
+
+command -v git >/dev/null 2>&1 || die "未找到 git"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "当前目录不是 git 仓库"
+
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(awk -F'"' '/^[[:space:]]+version:[[:space:]]*"/ { print $2; exit }' build/config.yml || true)"
+fi
+VERSION="${VERSION#v}"
+[[ -n "$VERSION" ]] || die "无法从 build/config.yml 读取版本，请使用 --version"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号必须为 X.Y.Z: $VERSION"
+
+TAG="v$VERSION"
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+
+if [[ "$CURRENT_BRANCH" != "$BRANCH" ]]; then
+  die "当前分支为 $CURRENT_BRANCH，发布需要 $BRANCH（或使用 --branch 指定）"
+fi
+
+if [[ $ALLOW_DIRTY -eq 0 ]] && ! git diff-index --quiet HEAD --; then
+  die "工作区有未提交的已跟踪改动，请先提交，或使用 --allow-dirty"
+fi
+if [[ $ALLOW_DIRTY -eq 1 ]] && ! git diff-index --quiet HEAD --; then
+  printf '警告: 工作区有未提交改动，它们不会进入 $TAG 标签。\n' >&2
+fi
+
+git fetch "$REMOTE" --tags --force >/dev/null 2>&1 || die "无法从 $REMOTE 获取标签"
+
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  die "本地已存在标签 $TAG"
+fi
+
+set +e
+git ls-remote --exit-code --tags "$REMOTE" "refs/tags/$TAG" >/dev/null 2>&1
+REMOTE_TAG_STATUS=$?
+set -e
+if [[ $REMOTE_TAG_STATUS -eq 0 ]]; then
+  die "远端已存在标签 $TAG"
+elif [[ $REMOTE_TAG_STATUS -ne 2 ]]; then
+  die "无法查询远端标签（退出码 $REMOTE_TAG_STATUS）"
+fi
+
+REMOTE_URL="$(git remote get-url "$REMOTE")"
+SLUG="${REMOTE_URL#git@github.com:}"
+SLUG="${SLUG#ssh://git@github.com/}"
+SLUG="${SLUG#https://github.com/}"
+SLUG="${SLUG%.git}"
+ACTIONS_URL="https://github.com/${SLUG}/actions/workflows/release.yml"
+RELEASE_URL="https://github.com/${SLUG}/releases/tag/$TAG"
+
+printf '\n发布信息\n'
+printf '  版本: %s\n' "$VERSION"
+printf '  标签: %s\n' "$TAG"
+printf '  分支: %s\n' "$CURRENT_BRANCH"
+printf '  远端: %s\n' "$REMOTE"
+printf '  工作流: %s\n\n' "$ACTIONS_URL"
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  log "dry-run: git tag -a \"$TAG\" -m \"SerialKit $VERSION\""
+  log "dry-run: git push \"$REMOTE\" \"$TAG\""
+  printf '\n发布页（构建完成后）: %s\n' "$RELEASE_URL"
+  exit 0
+fi
+
+if [[ $ASSUME_YES -eq 0 ]]; then
+  if [[ ! -t 0 ]]; then
+    die "非交互环境请加 --yes"
+  fi
+  read -r -p "创建并推送标签 $TAG？[y/N] " ANSWER
+  [[ "$ANSWER" =~ ^[Yy]$ ]] || { echo "已取消"; exit 0; }
+fi
+
+log "创建标签 $TAG"
+git tag -a "$TAG" -m "SerialKit $VERSION"
+
+log "推送标签到 $REMOTE"
+git push "$REMOTE" "$TAG"
+
+printf '\n已触发 GitHub Actions 构建。\n'
+printf '  工作流: %s\n' "$ACTIONS_URL"
+printf '  发布页: %s\n' "$RELEASE_URL"
